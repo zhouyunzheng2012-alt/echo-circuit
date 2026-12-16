@@ -1,25 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CHIP_CATALOG, EQUIPMENT_CATALOG, HERO_LIST } from './catalog';
 import {
+  CHIP_CATALOG,
+  ECONOMY_BALANCE_SHEET,
+  EQUIPMENT_BY_ID,
+  EQUIPMENT_CATALOG,
+  HERO_BUILD_PRESETS,
+  HERO_LIST,
+} from './catalog';
+import {
+  computeBuildPreviewDiff,
   computeBuildStats,
   computeConduitLinks,
   computeEquipmentPullMultiplier,
   createEquippedItem,
   createInitialShopState,
   generateShopOffers,
+  getHeroStarterBoard,
   getUpgradeCostForRecipe,
 } from './circuitEngine';
 import type { EquippedItem } from './types';
 
-test('catalog contains all 4 heroes, 40 equipment items (E01-E40), and 80 chips (A01-A80)', () => {
-  assert.equal(HERO_LIST.length, 4);
+test('catalog contains 6 heroes, 12 build presets, 40 active equipment items (E01-E40), and 80 chips (A01-A80)', () => {
+  assert.equal(HERO_LIST.length, 6);
+  assert.equal(HERO_BUILD_PRESETS.length, 12);
   assert.equal(EQUIPMENT_CATALOG.length, 40);
   assert.equal(CHIP_CATALOG.length, 80);
   assert.equal(EQUIPMENT_CATALOG[0].id, 'E01');
   assert.equal(EQUIPMENT_CATALOG[39].id, 'E40');
   assert.equal(CHIP_CATALOG[0].id, 'A01');
   assert.equal(CHIP_CATALOG[79].id, 'A80');
+  // Every equipment item must have a playable Active skill and rebalanced affordable pricing
+  for (const eq of EQUIPMENT_CATALOG) {
+    assert.ok(eq.activeName && eq.activeName.length > 0, `${eq.id} must have activeName`);
+    assert.ok((eq.activeCooldown ?? 0) > 0, `${eq.id} must have activeCooldown`);
+    if (eq.tier === 1) assert.ok(eq.cost <= 250, `T1 ${eq.id} cost ${eq.cost} should be <= 250G`);
+  }
 });
 
 test('A41 Core Amplifier flanked by A42 Horizontal Twin Resonator multiplies E06 Greatsword crit to 100%', () => {
@@ -65,16 +81,21 @@ test('Overclock chips A62 Glass God, A63 Minimalist Cannon, and A73 Single-Key P
   assert.equal(stats.singleKeyPianist, true);
 });
 
-test('Transparent shop computes x3/x4 component pull multipliers and respects Bans without Pin penalty', () => {
+test('Transparent shop computes x3/x4 component pull multipliers, 8 offers, free first roll, and respects Bans', () => {
   assert.equal(computeEquipmentPullMultiplier('E06', ['E02']), 3);
   assert.equal(computeEquipmentPullMultiplier('E06', ['E02', 'E02']), 4);
 
   const upgrade = getUpgradeCostForRecipe('E06', ['E02', 'E02']);
   assert.equal(upgrade.consumes.length, 2);
-  assert.equal(upgrade.cost, 2300 - 550 * 2);
+  assert.equal(
+    upgrade.cost,
+    Math.max(120, EQUIPMENT_BY_ID['E06'].cost - EQUIPMENT_BY_ID['E02'].cost * 2),
+  );
 
   const board: (EquippedItem | null)[] = [createEquippedItem('E02', 0, 'eq_s'), null, null, null, null, null];
   const shop = createInitialShopState();
+  assert.equal(shop.freeRerolls, ECONOMY_BALANCE_SHEET.freeRerollsPerStage);
+  assert.equal(shop.rerollCost, ECONOMY_BALANCE_SHEET.baseRerollCost);
   shop.bannedIds.push('E01', 'E03');
   const offers = generateShopOffers({
     heroId: 'lyn',
@@ -83,7 +104,15 @@ test('Transparent shop computes x3/x4 component pull multipliers and respects Ba
     shop,
     souvenirs: [],
   });
-  assert.equal(offers.length, 6);
+  assert.equal(offers.length, ECONOMY_BALANCE_SHEET.offersPerRoll);
+  assert.equal(
+    offers.filter((o) => o.kind === 'equipment').length,
+    ECONOMY_BALANCE_SHEET.equipmentOffersPerRoll,
+  );
+  assert.equal(
+    offers.filter((o) => o.kind !== 'equipment').length,
+    ECONOMY_BALANCE_SHEET.chipOffersPerRoll,
+  );
   assert.equal(
     offers.some((o) => o.defId === 'E01' || o.defId === 'E03'),
     false,
@@ -140,4 +169,59 @@ test('Elemental resonance synergies activate on adjacent matching 2x3 equipment 
   const statsNonAdj = computeBuildStats('lyn', 1, nonAdjBoard, []);
   assert.equal(statsNonAdj.elementalResonances.length, 0);
 });
+
+test('Starter build presets equip hero-specific starter gear and pre-socketed chips, and preview diff computes +/- stat & synergy deltas', () => {
+  const aresBoard = getHeroStarterBoard('ares', 'ares_whirlwind');
+  assert.equal(aresBoard[0]?.defId, 'E01');
+  assert.equal(aresBoard[0]?.sockets[0]?.chipId, 'A08');
+
+  const seraphBoard = getHeroStarterBoard('seraph', 'seraph_smite_lance');
+  assert.equal(seraphBoard[0]?.defId, 'E11');
+  assert.equal(seraphBoard[0]?.sockets[0]?.chipId, 'A02');
+
+  // Preview equipping E02 (Volt/Kinetic) adjacent to Ares's E01 (Volt/Kinetic) in slot 1
+  const equipDiff = computeBuildPreviewDiff({
+    heroId: 'ares',
+    level: 1,
+    gold: 650,
+    board: aresBoard,
+    souvenirs: [],
+    absorbedPassives: [],
+    action: { kind: 'equip_offer', defId: 'E02' },
+  });
+  assert.ok(equipDiff, 'equip_offer preview diff should be non-null');
+  assert.ok(
+    equipDiff.statDeltas.some((d) => d.key === 'estimatedDps' && d.delta > 0),
+    'Equipping E02 must increase estimatedDps (+)',
+  );
+  assert.ok(
+    equipDiff.addedEffects.some((e) => e.tone === 'active'),
+    'Equipping E02 must show added Active skill effect',
+  );
+  assert.ok(
+    equipDiff.addedEffects.some((e) => e.tone === 'synergy'),
+    'Equipping E02 adjacent to E01 must preview newly activated Volt Resonance',
+  );
+
+  // Preview selling slot 0 -> negative DPS delta & lost active skill
+  const sellDiff = computeBuildPreviewDiff({
+    heroId: 'ares',
+    level: 1,
+    gold: 650,
+    board: aresBoard,
+    souvenirs: [],
+    absorbedPassives: [],
+    action: { kind: 'sell_slot', gridIndex: 0 },
+  });
+  assert.ok(sellDiff);
+  assert.ok(
+    sellDiff.statDeltas.some((d) => d.key === 'estimatedDps' && d.delta < 0),
+    'Selling starter gear must show negative DPS delta (-)',
+  );
+  assert.ok(
+    sellDiff.removedEffects.some((e) => e.tone === 'curse'),
+    'Selling starter gear must show removed Active skill effect',
+  );
+});
+
 

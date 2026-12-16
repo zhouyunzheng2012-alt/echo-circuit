@@ -38,7 +38,11 @@ export const HeroPortraitArt: React.FC<{ heroId: HeroId; size?: number }> = ({
                   ? '#1a325c'
                   : heroId === 'crow'
                     ? '#113c31'
-                    : '#521c18'
+                    : heroId === 'ares'
+                      ? '#5a220c'
+                      : heroId === 'seraph'
+                        ? '#0d3652'
+                        : '#521c18'
             }
           />
           <stop offset="100%" stopColor="#0d1018" />
@@ -58,7 +62,11 @@ export const HeroPortraitArt: React.FC<{ heroId: HeroId; size?: number }> = ({
               ? '#6ea8fe'
               : heroId === 'crow'
                 ? '#4fd1a5'
-                : '#e06c55'
+                : heroId === 'ares'
+                  ? '#f97316'
+                  : heroId === 'seraph'
+                    ? '#38bdf8'
+                    : '#e06c55'
         }
         strokeWidth="2"
       />
@@ -135,6 +143,43 @@ export const HeroPortraitArt: React.FC<{ heroId: HeroId; size?: number }> = ({
           />
           <rect x="24" y="23" width="16" height="7" rx="1.5" fill="#fde68a" />
           <rect x="30" y="30" width="4" height="14" rx="1" fill="#fde68a" />
+        </g>
+      )}
+
+      {heroId === 'ares' && (
+        <g>
+          {/* Blazing Molten Greatsword */}
+          <path
+            d="M18 44 Q32 10 46 44"
+            fill="none"
+            stroke="#f97316"
+            strokeWidth="2"
+            strokeDasharray="4 3"
+            opacity="0.7"
+          />
+          <polygon
+            points="32,8 39,22 36,42 28,42 25,22"
+            fill="#f97316"
+            stroke="#fed7aa"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <polygon points="32,12 35,24 33,38 31,38 29,24" fill="#fef08a" opacity="0.9" />
+          <rect x="21" y="40" width="22" height="5" rx="2" fill="#dc2626" stroke="#fde68a" strokeWidth="1.2" />
+          <rect x="29.5" y="45" width="5" height="10" rx="1.5" fill="#7c2d12" stroke="#fdba74" strokeWidth="1.2" />
+          <circle cx="32" cy="55" r="2.8" fill="#fbbf24" />
+        </g>
+      )}
+
+      {heroId === 'seraph' && (
+        <g>
+          {/* Frost-Light Paladin Halberd & Radiant Halo */}
+          <circle cx="32" cy="24" r="15" fill="none" stroke="#f5c969" strokeWidth="1.8" strokeDasharray="6 3" opacity="0.85" />
+          <path d="M14 26 Q22 14 32 22 Q42 14 50 26" fill="none" stroke="#bae6fd" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="32" y1="16" x2="32" y2="55" stroke="#f5c969" strokeWidth="3.2" strokeLinecap="round" />
+          <polygon points="32,8 38,21 32,31 26,21" fill="#38bdf8" stroke="#e0f2fe" strokeWidth="1.5" />
+          <polygon points="32,13 35,21 32,26 29,21" fill="#ffffff" opacity="0.9" />
+          <rect x="24" y="34" width="16" height="3.5" rx="1.5" fill="#fbbf24" />
         </g>
       )}
     </svg>

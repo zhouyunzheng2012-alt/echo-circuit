@@ -369,17 +369,26 @@ export const Arena3D: React.FC<Arena3DProps> = ({
       if (modeRef.current !== 'playing' || pausedRef.current || shopOpenRef.current) return;
       if (e.repeat) return;
 
-      if (code === 'KeyQ' || code === 'Digit1') {
+      if (code === 'KeyQ') {
         pendingSkill = 'Q';
         soundEngine.playShot('blade');
-      } else if (code === 'Digit2' || code === 'KeyE') {
+      } else if (code === 'KeyE') {
         pendingSkill = 'W';
         soundEngine.playShot('orb');
-      } else if (code === 'Digit3' || code === 'KeyF') {
+      } else if (code === 'KeyF') {
         pendingSkill = 'E';
         soundEngine.playShot('orb');
-      } else if (code === 'Digit4' || code === 'KeyR') {
+      } else if (code === 'KeyR' || code === 'Digit4') {
         pendingSkill = 'R';
+        soundEngine.playShot('beam');
+      } else if (code === 'Digit1') {
+        pendingSkill = 'ITEM_1';
+        soundEngine.playShot('beam');
+      } else if (code === 'Digit2') {
+        pendingSkill = 'ITEM_2';
+        soundEngine.playShot('beam');
+      } else if (code === 'Digit3') {
+        pendingSkill = 'ITEM_3';
         soundEngine.playShot('beam');
       } else if (code === 'Space') {
         e.preventDefault();

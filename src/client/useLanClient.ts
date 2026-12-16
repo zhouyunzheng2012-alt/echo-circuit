@@ -387,6 +387,7 @@ export function useLanClient() {
       roomName?: string;
       broadcasting?: boolean;
       heroId?: HeroId;
+      buildPresetId?: string;
       avatarSigil?: AvatarSigil;
       difficulty?: number;
       quickStart?: boolean;
@@ -399,9 +400,15 @@ export function useLanClient() {
   );
 
   const joinRoom = useCallback(
-    (code: string, playerName: string, heroId?: HeroId, avatarSigil?: AvatarSigil) => {
+    (
+      code: string,
+      playerName: string,
+      heroId?: HeroId,
+      avatarSigil?: AvatarSigil,
+      buildPresetId?: string,
+    ) => {
       ignoringRoomStateRef.current = false;
-      send({ type: 'room:join', code, playerName, heroId, avatarSigil });
+      send({ type: 'room:join', code, playerName, heroId, avatarSigil, buildPresetId });
     },
     [send],
   );
@@ -418,7 +425,15 @@ export function useLanClient() {
   }, [send, closeAllRtcPeers]);
   const refreshRooms = useCallback(() => send({ type: 'lobby:list' }), [send]);
   const scanLanRooms = useCallback(() => send({ type: 'lobby:scan' }), [send]);
-  const selectHero = useCallback((heroId: HeroId) => send({ type: 'lobby:selectHero', heroId }), [send]);
+  const selectHero = useCallback(
+    (heroId: HeroId, buildPresetId?: string) =>
+      send({ type: 'lobby:selectHero', heroId, buildPresetId }),
+    [send],
+  );
+  const selectBuildPreset = useCallback(
+    (buildPresetId: string) => send({ type: 'lobby:selectPreset', buildPresetId }),
+    [send],
+  );
   const selectSigil = useCallback(
     (avatarSigil: AvatarSigil) => send({ type: 'lobby:selectSigil', avatarSigil }),
     [send],
@@ -480,6 +495,7 @@ export function useLanClient() {
     refreshRooms,
     scanLanRooms,
     selectHero,
+    selectBuildPreset,
     selectSigil,
     setRoomSettings,
     setDifficulty,

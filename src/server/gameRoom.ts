@@ -1,7 +1,10 @@
 import {
+  BUILD_PRESET_BY_ID,
   CHIP_BY_ID,
   CHIP_CATALOG,
+  ECONOMY_BALANCE_SHEET,
   EQUIPMENT_BY_ID,
+  getPresetsForHero,
   HEROES,
   SOUVENIRS,
   STAGE_CONFIGS,
@@ -53,6 +56,7 @@ interface ServerPlayer {
   id: string;
   name: string;
   heroId: HeroId;
+  buildPresetId: string;
   avatarSigil: AvatarSigil;
   ready: boolean;
   readyNextStage: boolean;
@@ -87,6 +91,7 @@ interface ServerPlayer {
   revivesLeft: number;
   curseStacks: number;
   cooldowns: [number, number, number, number, number]; // Q, W, E, R, DASH
+  itemCooldowns: number[]; // length 6 matching board slots 0..5
   gold: number;
   level: number;
   xp: number;
@@ -99,7 +104,7 @@ interface ServerPlayer {
   attackFlash: number;
   hurtFlash: number;
   shieldRegenDelay: number;
-  skillQueue: ('Q' | 'W' | 'E' | 'R' | 'DASH' | 'ACTIVE')[];
+  skillQueue: ('Q' | 'W' | 'E' | 'R' | 'DASH' | 'ACTIVE' | 'ITEM_1' | 'ITEM_2' | 'ITEM_3')[];
   combo: ComboState;
 }
 
@@ -277,14 +282,20 @@ export class GameRoom {
     name: string,
     preferredHero?: HeroId,
     preferredSigil?: AvatarSigil,
+    preferredPresetId?: string,
   ): ServerPlayer | null {
     if (this.players.size >= 4) return null;
     const usedHeroes = new Set(Array.from(this.players.values()).map((p) => p.heroId));
-    const order: HeroId[] = ['lyn', 'viola', 'crow', 'balk'];
+    const order: HeroId[] = ['lyn', 'ares', 'viola', 'balk', 'crow', 'seraph'];
     const heroId =
-      preferredHero && !usedHeroes.has(preferredHero)
+      preferredHero && HEROES[preferredHero] && !usedHeroes.has(preferredHero)
         ? preferredHero
         : order.find((h) => !usedHeroes.has(h)) ?? 'lyn';
+
+    const resolvedPresetId =
+      preferredPresetId && BUILD_PRESET_BY_ID[preferredPresetId]?.heroId === heroId
+        ? preferredPresetId
+        : getPresetsForHero(heroId)[0]?.id ?? '';
 
     const sigilOrder: AvatarSigil[] = ['gear', 'prism', 'crescent', 'bastion'];
     const avatarSigil = preferredSigil ?? sigilOrder[this.players.size % sigilOrder.length];
@@ -292,14 +303,16 @@ export class GameRoom {
     const isHost = this.players.size === 0;
     const spawnIdx = this.players.size;
     const angle = (spawnIdx / 4) * Math.PI * 2;
-    const board = getHeroStarterBoard(heroId);
+    const board = getHeroStarterBoard(heroId, resolvedPresetId);
     const shop = createInitialShopState();
-    const stats = computeBuildStats(heroId, 1, board, [], [], 500);
+    const startGold = ECONOMY_BALANCE_SHEET.startingGold;
+    const stats = computeBuildStats(heroId, 1, board, [], [], startGold);
 
     const player: ServerPlayer = {
       id,
       name: name.trim().slice(0, 18) || `Agent ${spawnIdx + 1}`,
       heroId,
+      buildPresetId: resolvedPresetId,
       avatarSigil,
       ready: isHost,
       readyNextStage: false,
@@ -333,7 +346,8 @@ export class GameRoom {
       revivesLeft: 2,
       curseStacks: 0,
       cooldowns: [0, 0, 0, 0, 0],
-      gold: 550,
+      itemCooldowns: [0, 0, 0, 0, 0, 0],
+      gold: startGold,
       level: 1,
       xp: 0,
       souvenirs: [],
@@ -372,18 +386,45 @@ export class GameRoom {
     }
   }
 
-  public selectHero(playerId: string, heroId: HeroId): void {
+  public selectHero(playerId: string, heroId: HeroId, buildPresetId?: string): void {
     if (this.phase !== 'lobby') return;
     const p = this.players.get(playerId);
     if (!p || !HEROES[heroId]) return;
     p.heroId = heroId;
-    p.board = getHeroStarterBoard(heroId);
+    const resolvedPreset =
+      buildPresetId && BUILD_PRESET_BY_ID[buildPresetId]?.heroId === heroId
+        ? buildPresetId
+        : getPresetsForHero(heroId)[0]?.id ?? '';
+    p.buildPresetId = resolvedPreset;
+    p.board = getHeroStarterBoard(heroId, resolvedPreset);
+    p.itemCooldowns = [0, 0, 0, 0, 0, 0];
     const stats = computeBuildStats(heroId, 1, p.board, [], [], p.gold);
     p.hp = stats.maxHp;
     p.mana = stats.maxMana;
     p.shield = stats.maxShield;
     p.shop.offers = generateShopOffers({
       heroId,
+      act: 1,
+      board: p.board,
+      shop: p.shop,
+      souvenirs: p.souvenirs,
+    });
+  }
+
+  public selectBuildPreset(playerId: string, buildPresetId: string): void {
+    if (this.phase !== 'lobby') return;
+    const p = this.players.get(playerId);
+    const preset = BUILD_PRESET_BY_ID[buildPresetId];
+    if (!p || !preset || preset.heroId !== p.heroId) return;
+    p.buildPresetId = preset.id;
+    p.board = getHeroStarterBoard(p.heroId, preset.id);
+    p.itemCooldowns = [0, 0, 0, 0, 0, 0];
+    const stats = computeBuildStats(p.heroId, 1, p.board, [], [], p.gold);
+    p.hp = stats.maxHp;
+    p.mana = stats.maxMana;
+    p.shield = stats.maxShield;
+    p.shop.offers = generateShopOffers({
+      heroId: p.heroId,
       act: 1,
       board: p.board,
       shop: p.shop,
@@ -471,9 +512,9 @@ export class GameRoom {
 
     let idx = 0;
     for (const p of this.players.values()) {
-      p.board = getHeroStarterBoard(p.heroId);
+      p.board = getHeroStarterBoard(p.heroId, p.buildPresetId);
       p.shop = createInitialShopState();
-      p.gold = 600;
+      p.gold = ECONOMY_BALANCE_SHEET.startingGold;
       p.level = 1;
       p.xp = 0;
       p.souvenirs = [];
@@ -482,6 +523,7 @@ export class GameRoom {
       p.damageDealt = 0;
       p.kills = 0;
       p.cooldowns = [0, 0, 0, 0, 0];
+      p.itemCooldowns = [0, 0, 0, 0, 0, 0];
       p.readyNextStage = false;
       p.combo = createInitialComboState(0);
       const angle = (idx / Math.max(1, this.players.size)) * Math.PI * 2;
@@ -601,6 +643,7 @@ export class GameRoom {
       p.invulnTimer = 2.0; // Grace period so players survive first few seconds without input
       if (this.difficulty < 2) {
         p.cooldowns = [0, 0, 0, 0, 0];
+        p.itemCooldowns = [0, 0, 0, 0, 0, 0];
       }
       const ang = (pIdx / count) * Math.PI * 2;
       p.x = Math.cos(ang) * 2.8;
@@ -910,8 +953,16 @@ export class GameRoom {
         return { ok: false, msg: 'Reroll locked by Miser Golden Idol (A67)' };
       }
     }
-    if (p.gold < p.shop.rerollCost) return { ok: false, msg: 'Not enough gold' };
-    p.gold -= p.shop.rerollCost;
+    if (p.shop.freeRerolls > 0) {
+      p.shop.freeRerolls -= 1;
+    } else {
+      if (p.gold < p.shop.rerollCost) return { ok: false, msg: 'Not enough gold' };
+      p.gold -= p.shop.rerollCost;
+      p.shop.rerollCost = Math.min(
+        ECONOMY_BALANCE_SHEET.maxRerollCost,
+        p.shop.rerollCost + ECONOMY_BALANCE_SHEET.rerollIncrement,
+      );
+    }
     const cfg = STAGE_CONFIGS[this.stageIndex] ?? STAGE_CONFIGS[0];
     p.shop.offers = generateShopOffers({
       heroId: p.heroId,
@@ -950,6 +1001,9 @@ export class GameRoom {
     const tmp = p.board[fromGrid];
     p.board[fromGrid] = p.board[toGrid];
     p.board[toGrid] = tmp;
+    const tmpCd = p.itemCooldowns[fromGrid];
+    p.itemCooldowns[fromGrid] = p.itemCooldowns[toGrid];
+    p.itemCooldowns[toGrid] = tmpCd;
     if (p.board[fromGrid]) p.board[fromGrid]!.gridIndex = fromGrid;
     if (p.board[toGrid]) p.board[toGrid]!.gridIndex = toGrid;
     this.syncPlayerVitalsAfterBuildChange(p);
@@ -965,7 +1019,8 @@ export class GameRoom {
       if (s) p.shop.chipBench.push(s);
     }
     p.board[gridIndex] = null;
-    p.gold += Math.round((def?.cost ?? 400) * 0.7);
+    p.itemCooldowns[gridIndex] = 0;
+    p.gold += Math.round((def?.cost ?? 200) * ECONOMY_BALANCE_SHEET.sellRefundRate);
     this.syncPlayerVitalsAfterBuildChange(p);
   }
 
@@ -1097,7 +1152,9 @@ export class GameRoom {
   public buyRevive(playerId: string): { ok: boolean; msg?: string } {
     const p = this.players.get(playerId);
     if (!p) return { ok: false };
-    const cost = 500 + (this.difficulty - 1) * 75;
+    const cost =
+      ECONOMY_BALANCE_SHEET.reviveBaseCost +
+      (this.difficulty - 1) * ECONOMY_BALANCE_SHEET.reviveDifficultyStep;
     if (p.gold < cost) return { ok: false, msg: 'Not enough gold' };
     p.gold -= cost;
     p.revivesLeft += 1;
@@ -1213,6 +1270,9 @@ export class GameRoom {
 
       for (let i = 0; i < 5; i++) {
         p.cooldowns[i] = Math.max(0, p.cooldowns[i] - dt);
+      }
+      for (let i = 0; i < 6; i++) {
+        p.itemCooldowns[i] = Math.max(0, (p.itemCooldowns[i] ?? 0) - dt);
       }
 
       if (!p.alive) {
@@ -1338,6 +1398,8 @@ export class GameRoom {
       });
     }
 
+    const isMeleeHero = p.heroId === 'balk' || p.heroId === 'ares';
+    const hasSwordwave = p.board.some((it) => it?.sockets.some((s) => s?.chipId === 'A12'));
     const spreadStep = stats.focusLaser ? 0.02 : 0.16;
     for (let i = 0; i < totalShots; i++) {
       const offset = (i - (totalShots - 1) / 2) * spreadStep;
@@ -1347,15 +1409,20 @@ export class GameRoom {
         x: p.x + Math.cos(baseAngle) * 0.6,
         z: p.z + Math.sin(baseAngle) * 0.6,
         angle: baseAngle + offset,
-        speed: p.heroId === 'balk' ? 14 : 23,
-        radius: p.heroId === 'balk' ? 1.15 : 0.42 * stats.aoeScale,
+        speed: isMeleeHero ? (hasSwordwave ? 20 : 15) : 23,
+        radius: isMeleeHero ? 1.2 : 0.44 * stats.aoeScale,
         damage: i === 0 ? dmg : Math.round(dmg * 0.65),
         crit: critRoll,
-        toughnessDmg: 22 * (stats.toughnessMult / 100),
-        life: p.heroId === 'balk' ? 0.25 : 0.85,
+        toughnessDmg: (p.heroId === 'ares' ? 30 : 22) * (stats.toughnessMult / 100),
+        life: isMeleeHero ? (hasSwordwave ? 0.62 : 0.27) : 0.85,
         color: hero.accentHex,
-        kind: p.heroId === 'crow' ? 'blade' : p.heroId === 'viola' ? 'orb' : 'bolt',
-        pierceLeft: stats.pierceCount + (p.heroId === 'balk' ? 6 : 0),
+        kind:
+          p.heroId === 'crow' || p.heroId === 'ares'
+            ? 'blade'
+            : p.heroId === 'viola'
+              ? 'orb'
+              : 'bolt',
+        pierceLeft: stats.pierceCount + (isMeleeHero ? 6 : p.heroId === 'seraph' ? 1 : 0),
         ricochetLeft: stats.ricochetBounces,
         stats,
       });
@@ -1390,7 +1457,7 @@ export class GameRoom {
 
   private castPlayerSkill(
     p: ServerPlayer,
-    skillKey: 'Q' | 'W' | 'E' | 'R' | 'DASH' | 'ACTIVE',
+    skillKey: 'Q' | 'W' | 'E' | 'R' | 'DASH' | 'ACTIVE' | 'ITEM_1' | 'ITEM_2' | 'ITEM_3',
     freeProc = false,
   ): void {
     const stats = this.getPlayerStats(p);
@@ -1411,12 +1478,15 @@ export class GameRoom {
       return;
     }
 
-    if (skillKey === 'ACTIVE') {
-      // Trigger heal/shield utility from equipped T2 active (e.g. E28 Purifying Reliquary)
-      for (const ally of this.players.values()) {
-        if (!ally.alive) continue;
-        this.healPlayer(ally, 220 + Math.round(stats.maxHp * 0.15));
-      }
+    if (
+      skillKey === 'ACTIVE' ||
+      skillKey === 'ITEM_1' ||
+      skillKey === 'ITEM_2' ||
+      skillKey === 'ITEM_3'
+    ) {
+      const activeIndex =
+        skillKey === 'ITEM_2' ? 1 : skillKey === 'ITEM_3' ? 2 : 0;
+      this.castActiveGearSkill(p, activeIndex);
       return;
     }
 
@@ -1652,6 +1722,123 @@ export class GameRoom {
           x: p.x, z: p.z, radius: 5.5 * stats.aoeScale, elapsed: 0, duration: 0.35,
           color: '#ef4444', damage: Math.round(baseDmg * 2.5), tickTimer: 0,
         });
+      }
+    } else if (p.heroId === 'ares') {
+      if (skillKey === 'Q') {
+        const radius = (p.souvenirs.includes('S_ARE_1') ? 5.6 : 4.3) * stats.aoeScale;
+        this.telegraphs.push({
+          id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+          x: p.x, z: p.z, radius, elapsed: 0, duration: 0.32,
+          color: '#f97316', damage: Math.round(baseDmg * 1.35), tickTimer: 0,
+        });
+        for (const e of this.enemies) {
+          if (e.state !== 'dying' && Math.hypot(e.x - p.x, e.z - p.z) <= radius + e.radius) {
+            this.damageEnemy(e, p, Math.round(baseDmg * 1.25), Math.random() * 100 < stats.critChance, 50, 'melee');
+          }
+        }
+      } else if (skillKey === 'W') {
+        const dist = Math.min(8.2, Math.hypot(p.aimX - p.x, p.aimZ - p.z));
+        const nx = Math.max(-ARENA_RADIUS + 1, Math.min(ARENA_RADIUS - 1, p.x + Math.cos(ang) * dist));
+        const nz = Math.max(-ARENA_RADIUS + 1, Math.min(ARENA_RADIUS - 1, p.z + Math.sin(ang) * dist));
+        p.x = nx;
+        p.z = nz;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.35);
+        const rad = (p.souvenirs.includes('S_ARE_2') ? 5.4 : 4.2) * stats.aoeScale;
+        this.telegraphs.push({
+          id: nextUid('tel'), ownerId: p.id, kind: 'circle', friendly: true,
+          x: p.x, z: p.z, radius: rad, elapsed: 0, duration: 0.3,
+          color: '#ea580c', damage: Math.round(baseDmg * 1.6), tickTimer: 0,
+        });
+      } else if (skillKey === 'E') {
+        p.steroidTimer = Math.max(p.steroidTimer, 5.2);
+        p.shield += Math.round(240 + stats.maxHp * 0.16);
+        this.healPlayer(p, 150);
+        this.pushEvent(p.x, p.z, 0, false, true, 'BLOODLUST WARCRY', '#f97316');
+      } else if (skillKey === 'R') {
+        for (let i = 0; i < 5; i++) {
+          const offset = (i - 2) * 0.18;
+          this.spawnProjectile({
+            ownerId: p.id, fromEnemy: false, x: p.x, z: p.z, angle: ang + offset,
+            speed: 22, radius: 1.05 * stats.aoeScale, damage: Math.round(baseDmg * 1.9),
+            crit: true, toughnessDmg: 95 * (stats.toughnessMult / 100), life: 0.85,
+            color: '#fb923c', kind: 'blade', pierceLeft: 99, ricochetLeft: 0, stats,
+          });
+        }
+        this.pushEvent(p.x, p.z, 0, true, false, 'INFERNO EXECUTIONER', '#f97316');
+      }
+    } else if (p.heroId === 'seraph') {
+      if (skillKey === 'Q') {
+        const count = 1 + (p.souvenirs.includes('S_SER_2') ? 2 : 0) + Math.min(4, stats.extraProjectiles);
+        for (let i = 0; i < count; i++) {
+          const offset = (i - (count - 1) / 2) * 0.16;
+          this.spawnProjectile({
+            ownerId: p.id, fromEnemy: false, x: p.x, z: p.z, angle: ang + offset,
+            speed: 25, radius: 0.56 * stats.aoeScale, damage: Math.round(baseDmg * 1.15),
+            crit: Math.random() * 100 < stats.critChance,
+            toughnessDmg: 45 * (stats.toughnessMult / 100), life: 0.95,
+            color: '#38bdf8', kind: 'beam', pierceLeft: 4 + stats.pierceCount,
+            ricochetLeft: stats.ricochetBounces, stats,
+          });
+        }
+        for (const ally of this.players.values()) {
+          if (ally.alive && Math.hypot(ally.x - p.x, ally.z - p.z) < 9.0) {
+            this.healPlayer(ally, 75);
+          }
+        }
+      } else if (skillKey === 'W') {
+        const shieldAmt = Math.round((p.souvenirs.includes('S_SER_1') ? 325 : 240) * (1 + stats.spellAmp / 140));
+        for (const ally of this.players.values()) {
+          if (ally.alive) {
+            ally.shield += shieldAmt;
+          }
+        }
+        this.telegraphs.push({
+          id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+          x: p.x, z: p.z, radius: 6.2 * stats.aoeScale, elapsed: 0, duration: 0.35,
+          color: '#7dd3fc', damage: Math.round(baseDmg * 0.95), tickTimer: 0,
+        });
+        for (const e of this.enemies) {
+          if (e.state !== 'dying' && Math.hypot(e.x - p.x, e.z - p.z) <= 6.2 * stats.aoeScale) {
+            e.slowTimer = Math.max(e.slowTimer, 3.2);
+          }
+        }
+        this.pushEvent(p.x, p.z, shieldAmt, false, true, 'FROST AEGIS', '#38bdf8');
+      } else if (skillKey === 'E') {
+        const tx = p.aimX;
+        const tz = p.aimZ;
+        const rad = 5.6 * stats.aoeScale;
+        for (const e of this.enemies) {
+          if (e.state !== 'dying' && Math.hypot(e.x - tx, e.z - tz) <= rad) {
+            e.x += (tx - e.x) * 0.6;
+            e.z += (tz - e.z) * 0.6;
+            e.slowTimer = Math.max(e.slowTimer, 3.0);
+            e.armorShred = Math.min(45, e.armorShred + 8);
+            e.armor = Math.max(0, (e.shellBroken ? 15 : e.baseArmor) - e.armorShred);
+          }
+        }
+        this.telegraphs.push({
+          id: nextUid('tel'), ownerId: p.id, kind: 'circle', friendly: true,
+          x: tx, z: tz, radius: rad, elapsed: 0, duration: 0.45,
+          color: '#38bdf8', damage: Math.round(baseDmg * 1.45), tickTimer: 0,
+        });
+      } else if (skillKey === 'R') {
+        for (let k = 0; k < 2; k++) {
+          const offset = k === 0 ? -1.8 : 1.8;
+          this.telegraphs.push({
+            id: nextUid('tel'), ownerId: p.id, kind: 'circle', friendly: true,
+            x: p.aimX + offset, z: p.aimZ, radius: 5.5 * stats.aoeScale,
+            elapsed: -k * 0.28, duration: 0.48,
+            color: k === 0 ? '#38bdf8' : '#fbbf24',
+            damage: Math.round(baseDmg * 2.2), tickTimer: 0,
+          });
+        }
+        for (const ally of this.players.values()) {
+          if (ally.alive) {
+            this.healPlayer(ally, Math.round(this.getPlayerStats(ally).maxHp * 0.3));
+            ally.shield += 220;
+          }
+        }
+        this.pushEvent(p.x, p.z, 0, true, true, 'JUDGMENT NOVA', '#7dd3fc');
       }
     }
 
@@ -2691,9 +2878,9 @@ export class GameRoom {
     for (const p of this.players.values()) {
       p.gold += reward;
       p.readyNextStage = false;
-      if (cfg.isBoss) {
-        p.shop.rerollCost += 75;
-      }
+      // Grant 1 FREE reroll & reset reroll cost to 25G every intermission so builds feel exciting!
+      p.shop.freeRerolls = ECONOMY_BALANCE_SHEET.freeRerollsPerStage;
+      p.shop.rerollCost = ECONOMY_BALANCE_SHEET.baseRerollCost;
       p.shop.offers = generateShopOffers({
         heroId: p.heroId,
         act: nextCfg.act,
@@ -2703,6 +2890,298 @@ export class GameRoom {
       });
       this.syncPlayerVitalsAfterBuildChange(p);
     }
+  }
+
+  public castActiveGearSkill(p: ServerPlayer, activeOrdinal: number): boolean {
+    if (!p.alive || this.phase !== 'combat') return false;
+    const activeSlots: { gridIndex: number; item: EquippedItem; def: (typeof EQUIPMENT_BY_ID)[string] }[] = [];
+    for (let g = 0; g < 6; g++) {
+      const it = p.board[g];
+      if (!it) continue;
+      const def = EQUIPMENT_BY_ID[it.defId];
+      if (def?.activeName) {
+        activeSlots.push({ gridIndex: g, item: it, def });
+      }
+    }
+    const target = activeSlots[activeOrdinal];
+    if (!target) return false;
+    if ((p.itemCooldowns[target.gridIndex] ?? 0) > 0) return false;
+
+    const stats = this.getPlayerStats(p);
+    const cdrFactor = 1 - stats.cdr / 100;
+    const baseCd = target.def.activeCooldown ?? 14;
+    p.itemCooldowns[target.gridIndex] = Math.max(3.0, baseCd * cdrFactor);
+
+    // Check A51 Active Pressure Valve on this item for bonus power
+    let activePowerMult = 1.0;
+    for (const s of target.item.sockets) {
+      if (s?.chipId === 'A51') {
+        activePowerMult += 0.35 * s.level;
+      }
+    }
+
+    const id = target.def.id;
+    const ang = p.aimAngle;
+    const baseAtk = Math.round(stats.attackDamage * activePowerMult);
+    const baseSpell = Math.round(stats.attackDamage * 1.8 * (1 + stats.spellAmp / 100) * activePowerMult);
+    const label = target.def.activeName?.toUpperCase() ?? 'ACTIVE';
+
+    // KINETIC ACTIVES
+    if (id === 'E01' || id === 'E08') {
+      p.steroidTimer = Math.max(p.steroidTimer, id === 'E08' ? 5.5 : 4.2);
+      if (id === 'E08') this.healPlayer(p, Math.round(180 * activePowerMult));
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+        x: p.x, z: p.z, radius: 3.2, elapsed: 0, duration: 0.35, color: '#f59e0b', tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#f59e0b');
+    } else if (id === 'E02' || id === 'E05') {
+      const count = id === 'E05' ? 9 : 5;
+      p.steroidTimer = Math.max(p.steroidTimer, 3.5);
+      for (let i = 0; i < count; i++) {
+        const offset = (i - (count - 1) / 2) * 0.14;
+        this.spawnProjectile({
+          ownerId: p.id, fromEnemy: false, x: p.x, z: p.z, angle: ang + offset,
+          speed: 26, radius: 0.55, damage: Math.round(baseAtk * (id === 'E05' ? 1.45 : 1.25)),
+          crit: true, toughnessDmg: 35, life: 0.85, color: '#fbbf24', kind: 'blade',
+          pierceLeft: 4, ricochetLeft: 0, stats,
+        });
+      }
+      this.pushEvent(p.x, p.z, 0, true, false, label, '#fbbf24');
+    } else if (id === 'E03' || id === 'E07' || id === 'E09') {
+      const dmgMult = id === 'E09' ? 4.8 : id === 'E07' ? 3.0 : 2.3;
+      this.spawnProjectile({
+        ownerId: p.id, fromEnemy: false, x: p.x, z: p.z, angle: ang,
+        speed: 36, radius: id === 'E09' ? 1.25 : 0.85, damage: Math.round(baseAtk * dmgMult),
+        crit: true, toughnessDmg: id === 'E09' ? 280 : 180, life: 0.85,
+        color: '#f59e0b', kind: 'beam', pierceLeft: 99, ricochetLeft: 0, stats,
+      });
+      this.pushEvent(p.x, p.z, 0, true, false, label, '#fde047');
+    } else if (id === 'E04') {
+      this.healPlayer(p, Math.round(170 * activePowerMult));
+      p.steroidTimer = Math.max(p.steroidTimer, 4.0);
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#ef4444');
+    } else if (id === 'E06') {
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'circle', friendly: true,
+        x: p.x + Math.cos(ang) * 3.0, z: p.z + Math.sin(ang) * 3.0,
+        radius: 4.5 * stats.aoeScale, elapsed: 0, duration: 0.25,
+        color: '#f59e0b', damage: Math.round(baseAtk * 3.2), tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, 0, true, false, label, '#f59e0b');
+    } else if (id === 'E10') {
+      p.steroidTimer = Math.max(p.steroidTimer, 5.0);
+      for (let i = 0; i < 10; i++) {
+        this.spawnProjectile({
+          ownerId: p.id, fromEnemy: false, x: p.x, z: p.z,
+          angle: (i / 10) * Math.PI * 2, speed: 18, radius: 0.72,
+          damage: Math.round(baseAtk * 1.4), crit: true, toughnessDmg: 40,
+          life: 4.2, color: '#fbbf24', kind: 'blade', pierceLeft: 99,
+          ricochetLeft: 0, forceOrbit: true, stats,
+        });
+      }
+      this.pushEvent(p.x, p.z, 0, true, false, label, '#fbbf24');
+    }
+    // ARCANE ACTIVES
+    else if (id === 'E11' || id === 'E18') {
+      p.mana = Math.min(stats.maxMana, p.mana + Math.round((id === 'E18' ? 240 : 165) * activePowerMult));
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+        x: p.x, z: p.z, radius: 5.2 * stats.aoeScale, elapsed: 0, duration: 0.35,
+        color: '#6ea8fe', damage: Math.round(baseSpell * (id === 'E18' ? 1.8 : 1.1)), tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#6ea8fe');
+    } else if (id === 'E12') {
+      const rad = 6.2 * stats.aoeScale;
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+        x: p.x, z: p.z, radius: rad, elapsed: 0, duration: 0.35,
+        color: '#38bdf8', damage: Math.round(baseSpell * 1.35), tickTimer: 0,
+      });
+      for (const e of this.enemies) {
+        if (e.state !== 'dying' && Math.hypot(e.x - p.x, e.z - p.z) <= rad + e.radius) {
+          e.slowTimer = Math.max(e.slowTimer, 3.6);
+        }
+      }
+      this.pushEvent(p.x, p.z, 0, false, false, label, '#38bdf8');
+    } else if (id === 'E13' || id === 'E16') {
+      const tx = p.aimX;
+      const tz = p.aimZ;
+      const rad = (id === 'E16' ? 6.5 : 5.0) * stats.aoeScale;
+      for (const e of this.enemies) {
+        if (e.state !== 'dying' && Math.hypot(e.x - tx, e.z - tz) <= rad) {
+          e.x += (tx - e.x) * 0.65;
+          e.z += (tz - e.z) * 0.65;
+        }
+      }
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'circle', friendly: true,
+        x: tx, z: tz, radius: rad, elapsed: 0, duration: 0.38,
+        color: '#818cf8', damage: Math.round(baseSpell * (id === 'E16' ? 2.1 : 1.4)), tickTimer: 0,
+      });
+      this.pushEvent(tx, tz, 0, true, false, label, '#818cf8');
+    } else if (id === 'E14' || id === 'E15') {
+      this.healPlayer(p, Math.round((id === 'E15' ? 260 : 165) * activePowerMult));
+      if (id === 'E15') p.mana = Math.min(stats.maxMana, p.mana + 180);
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+        x: p.x, z: p.z, radius: 5.5 * stats.aoeScale, elapsed: 0, duration: 0.35,
+        color: '#a78bfa', damage: Math.round(baseSpell * 1.25), tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#a78bfa');
+    } else if (id === 'E17') {
+      const colors = ['#f5b342', '#38bdf8', '#f97316'];
+      for (let i = 0; i < 3; i++) {
+        this.spawnProjectile({
+          ownerId: p.id, fromEnemy: false, x: p.x, z: p.z, angle: ang + (i - 1) * 0.22,
+          speed: 22, radius: 0.72, damage: Math.round(baseSpell * 1.2),
+          crit: true, toughnessDmg: 55, life: 0.9, color: colors[i], kind: 'orb',
+          pierceLeft: 3, ricochetLeft: 2, stats,
+        });
+      }
+      this.pushEvent(p.x, p.z, 0, true, false, label, '#60a5fa');
+    } else if (id === 'E19') {
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        this.telegraphs.push({
+          id: nextUid('tel'), ownerId: p.id, kind: 'circle', friendly: true,
+          x: p.aimX + Math.cos(a) * 2.2, z: p.aimZ + Math.sin(a) * 2.2,
+          radius: 3.6 * stats.aoeScale, elapsed: -i * 0.14, duration: 0.42,
+          color: '#60a5fa', damage: Math.round(baseSpell * 1.9), tickTimer: 0,
+        });
+      }
+      this.pushEvent(p.aimX, p.aimZ, 0, true, false, label, '#60a5fa');
+    } else if (id === 'E20') {
+      p.cooldowns[0] = 0;
+      p.cooldowns[1] = 0;
+      p.cooldowns[2] = 0;
+      p.mana = Math.min(stats.maxMana, p.mana + Math.round(stats.maxMana * 0.5));
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#818cf8');
+    }
+    // REACTOR ACTIVES
+    else if (id === 'E21' || id === 'E25' || id === 'E29') {
+      if (id === 'E21') {
+        p.cooldowns[0] = Math.max(0, p.cooldowns[0] - 3.5);
+        p.cooldowns[1] = Math.max(0, p.cooldowns[1] - 3.5);
+        p.cooldowns[2] = Math.max(0, p.cooldowns[2] - 3.5);
+        p.steroidTimer = Math.max(p.steroidTimer, 3.0);
+      } else if (id === 'E25') {
+        for (let i = 0; i < 4; i++) p.cooldowns[i] *= 0.5;
+        p.shield += Math.round(220 * activePowerMult);
+      } else {
+        for (let i = 0; i < 4; i++) p.cooldowns[i] *= 0.4;
+        this.healPlayer(p, Math.round(stats.maxHp * 0.3));
+        p.mana = Math.min(stats.maxMana, p.mana + Math.round(stats.maxMana * 0.3));
+      }
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#4fd1a5');
+    } else if (id === 'E22' || id === 'E26') {
+      const dist = id === 'E26' ? 7.2 : 5.5;
+      p.x = Math.max(-ARENA_RADIUS + 1, Math.min(ARENA_RADIUS - 1, p.x + Math.cos(ang) * dist));
+      p.z = Math.max(-ARENA_RADIUS + 1, Math.min(ARENA_RADIUS - 1, p.z + Math.sin(ang) * dist));
+      p.invulnTimer = Math.max(p.invulnTimer, 0.45);
+      p.steroidTimer = Math.max(p.steroidTimer, 3.0);
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+        x: p.x, z: p.z, radius: 4.5 * stats.aoeScale, elapsed: 0, duration: 0.3,
+        color: '#34d399', damage: Math.round(baseSpell * 1.15), tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, 0, false, false, label, '#34d399');
+    } else if (id === 'E23' || id === 'E28' || id === 'E30') {
+      const healAmt = Math.round((id === 'E28' ? 350 : id === 'E30' ? 320 : 150) * activePowerMult);
+      for (const ally of this.players.values()) {
+        if (!ally.alive) continue;
+        this.healPlayer(ally, healAmt + (id === 'E28' ? Math.round(this.getPlayerStats(ally).maxHp * 0.15) : 0));
+        ally.mana = Math.min(this.getPlayerStats(ally).maxMana, ally.mana + 95);
+        if (id === 'E30') {
+          ally.shield += 250;
+          ally.steroidTimer = Math.max(ally.steroidTimer, 5.0);
+        }
+      }
+      this.pushEvent(p.x, p.z, healAmt, false, true, label, '#4ade80');
+    } else if (id === 'E24') {
+      let hit = 0;
+      for (const e of this.enemies) {
+        if (e.state !== 'dying' && Math.hypot(e.x - p.x, e.z - p.z) <= 10.5) {
+          this.damageEnemy(e, p, Math.round(baseSpell * 1.25), false, 35, 'ranged');
+          this.pushEvent(e.x, e.z, 0, false, false, '⚡ARC', '#f5b342');
+          hit++;
+          if (hit >= 5) break;
+        }
+      }
+      this.pushEvent(p.x, p.z, 0, false, false, label, '#f5b342');
+    } else if (id === 'E27') {
+      for (const ally of this.players.values()) {
+        if (ally.alive) ally.steroidTimer = Math.max(ally.steroidTimer, 6.0);
+      }
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#4fd1a5');
+    }
+    // BASTION ACTIVES
+    else if (id === 'E31' || id === 'E32' || id === 'E36' || id === 'E37') {
+      const shieldAmt = Math.round(
+        (id === 'E37' ? 560 : id === 'E36' ? 450 : id === 'E31' ? 320 : 280) * activePowerMult,
+      );
+      p.shield += shieldAmt;
+      if (id === 'E37') p.invulnTimer = Math.max(p.invulnTimer, 2.2);
+      for (const e of this.enemies) {
+        if (e.state !== 'dying') {
+          const d = Math.hypot(e.x - p.x, e.z - p.z);
+          if (d < 5.5 && d > 0.01) {
+            e.x += ((e.x - p.x) / d) * 3.0;
+            e.z += ((e.z - p.z) / d) * 3.0;
+          }
+        }
+      }
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+        x: p.x, z: p.z, radius: 5.2, elapsed: 0, duration: 0.35, color: '#fb923c', tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, shieldAmt, false, true, label, '#fb923c');
+    } else if (id === 'E33' || id === 'E35' || id === 'E40') {
+      const healAmt = id === 'E40' ? Math.round(stats.maxHp * 0.4) : id === 'E33' ? Math.round(240 * activePowerMult) : 0;
+      if (healAmt > 0) this.healPlayer(p, healAmt);
+      if (id === 'E35') p.shield += Math.round(320 * activePowerMult);
+      const rad = 5.8 * stats.aoeScale;
+      const dmg = Math.round((stats.maxHp * (id === 'E40' ? 0.28 : 0.16) + baseAtk) * activePowerMult);
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'ring', friendly: true,
+        x: p.x, z: p.z, radius: rad, elapsed: 0, duration: 0.35,
+        color: '#ef4444', damage: dmg, tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, 0, true, true, label, '#f97316');
+    } else if (id === 'E34' || id === 'E38') {
+      p.tauntReflectTimer = Math.max(p.tauntReflectTimer, 5.0);
+      if (id === 'E38') p.shield += Math.round(400 * activePowerMult);
+      for (const e of this.enemies) {
+        if (e.state !== 'dying' && Math.hypot(e.x - p.x, e.z - p.z) < 9.5) {
+          e.tauntedBy = p.id;
+          e.tauntTimer = 4.5;
+        }
+      }
+      const spikes = id === 'E38' ? 12 : 8;
+      for (let i = 0; i < spikes; i++) {
+        this.spawnProjectile({
+          ownerId: p.id, fromEnemy: false, x: p.x, z: p.z,
+          angle: (i / spikes) * Math.PI * 2, speed: 18, radius: 0.55,
+          damage: Math.round((65 + stats.armor * 4.2) * activePowerMult),
+          crit: false, toughnessDmg: 35, life: 0.6, color: '#e06c55', kind: 'blade',
+          pierceLeft: 4, ricochetLeft: 0, stats,
+        });
+      }
+      this.pushEvent(p.x, p.z, 0, false, false, label, '#e06c55');
+    } else if (id === 'E39') {
+      p.shield += Math.round(650 * activePowerMult);
+      this.telegraphs.push({
+        id: nextUid('tel'), ownerId: p.id, kind: 'circle', friendly: true,
+        x: p.x, z: p.z, radius: 6.5 * stats.aoeScale, elapsed: 0, duration: 0.35,
+        color: '#f97316', damage: Math.round(stats.maxHp * 0.25 * activePowerMult), tickTimer: 0,
+      });
+      this.pushEvent(p.x, p.z, 0, true, false, label, '#f97316');
+    } else {
+      this.healPlayer(p, 180);
+      this.pushEvent(p.x, p.z, 0, false, true, label, '#d4b26a');
+    }
+
+    return true;
   }
 
   private pushEvent(
@@ -2737,10 +3216,17 @@ export class GameRoom {
         1,
         Math.round(stats.maxHp * Math.max(0.4, 1 - p.curseStacks * 0.2)),
       );
+      const itemMaxCooldowns = p.board.map((it) => {
+        if (!it) return 0;
+        const def = EQUIPMENT_BY_ID[it.defId];
+        if (!def?.activeName) return 0;
+        return Number(Math.max(3.0, (def.activeCooldown ?? 14) * cdrFactor).toFixed(2));
+      });
       return {
         id: p.id,
         name: p.name,
         heroId: p.heroId,
+        buildPresetId: p.buildPresetId,
         avatarSigil: p.avatarSigil,
         ready: this.phase === 'intermission' ? p.readyNextStage : p.ready,
         isHost: p.isHost,
@@ -2769,6 +3255,8 @@ export class GameRoom {
           Number((hero.skills[3].cooldown * cdrFactor).toFixed(2)),
           Number(Math.max(1.1, 3.2 * cdrFactor).toFixed(2)),
         ],
+        itemCooldowns: p.itemCooldowns.map((c) => Number(c.toFixed(2))),
+        itemMaxCooldowns,
         gold: p.gold,
         level: p.level,
         xp: p.xp,

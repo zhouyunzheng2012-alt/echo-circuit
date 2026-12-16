@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Ban,
+  BookOpen,
   Check,
   Coins,
   Flame,
@@ -17,14 +18,17 @@ import {
 } from 'lucide-react';
 import {
   CHIP_BY_ID,
+  ECONOMY_BALANCE_SHEET,
   EQUIPMENT_BY_ID,
   SOUVENIRS,
   STAGE_CONFIGS,
 } from '../shared/catalog';
 import {
+  computeBuildPreviewDiff,
   getChipElement,
   getEquipmentElement,
   getRotatedConduits,
+  type BuildPreviewAction,
 } from '../shared/circuitEngine';
 import {
   getChipTags,
@@ -121,11 +125,36 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
   const [selectedGrid, setSelectedGrid] = useState<number | null>(null);
   const [selectedChipUid, setSelectedChipUid] = useState<string | null>(null);
   const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [shopFilter, setShopFilter] = useState<'all' | 'equipment' | 'chip'>('all');
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState<'circuit' | 'economy'>('circuit');
+  const [previewAction, setPreviewAction] = useState<BuildPreviewAction | null>(null);
   const [hoverDetail, setHoverDetail] = useState<{
     title: string;
     subtitle: string;
     accent: string;
   } | null>(null);
+
+  const previewDiff = useMemo(() => {
+    if (!previewAction) return null;
+    return computeBuildPreviewDiff({
+      heroId: player.heroId,
+      level: player.level,
+      gold: player.gold,
+      board: player.board,
+      souvenirs: player.souvenirs,
+      absorbedPassives: player.shop.absorbedPassives,
+      action: previewAction,
+    });
+  }, [
+    previewAction,
+    player.heroId,
+    player.level,
+    player.gold,
+    player.board,
+    player.souvenirs,
+    player.shop.absorbedPassives,
+  ]);
 
   // =========================================================================
   // 1. DOOR PRIZE: FLOATING ROGUELIKE TAROT RELIC CARDS (ZERO BOX WORKBENCH!)
@@ -266,7 +295,32 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
     (snapshot.act - 1) * 4 + snapshot.stage,
   );
   const nextCfg = STAGE_CONFIGS[nextStageIdx];
-  const reviveCost = 500 + (snapshot.difficulty - 1) * 75;
+  const reviveCost =
+    ECONOMY_BALANCE_SHEET.reviveBaseCost +
+    (snapshot.difficulty - 1) * ECONOMY_BALANCE_SHEET.reviveDifficultyStep;
+  const freeRerolls = player.shop.freeRerolls ?? 0;
+  const canReroll = freeRerolls > 0 || player.gold >= player.shop.rerollCost;
+
+  // Map board gridIndex -> active hotkey [1]/[2]/[3]
+  const activeHotkeyByGrid = new Map<number, number>();
+  let activeOrdinal = 0;
+  for (let i = 0; i < player.board.length; i++) {
+    const it = player.board[i];
+    if (it && EQUIPMENT_BY_ID[it.defId]?.activeName && activeOrdinal < 3) {
+      activeOrdinal += 1;
+      activeHotkeyByGrid.set(i, activeOrdinal);
+    }
+  }
+
+  const gearOffersCount = player.shop.offers.filter((o) => o.kind === 'equipment').length;
+  const chipOffersCount = player.shop.offers.filter((o) => o.kind !== 'equipment').length;
+  const visibleOffers = player.shop.offers.filter((o) =>
+    shopFilter === 'all'
+      ? true
+      : shopFilter === 'equipment'
+        ? o.kind === 'equipment'
+        : o.kind !== 'equipment',
+  );
 
   const isLinkBetween = (a: number, b: number) =>
     player.stats.conduitLinks.some(
@@ -395,8 +449,18 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
             </div>
           </div>
 
-          {/* Gold Counter + Primary Proceed/Close Action */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Guide Button + Gold Counter + Primary Proceed/Close Action */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              data-testid="open-guide-btn"
+              onClick={() => setGuideOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#162135] hover:bg-[#1f2e4a] border border-[#6ea8fe]/45 text-xs font-bold text-[#93c5fd] cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>{t.guideBtn}</span>
+            </button>
+
             <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#221b0d] border border-[#e8b954]/50 font-mono-num">
               <Coins className="w-4 h-4 text-[#fbbf24]" />
               <span className="text-lg font-extrabold text-[#fde047] leading-none">
@@ -526,20 +590,34 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                 const elemBottom = gIdx < 3 ? getElemLinkBetween(gIdx, gIdx + 3) : undefined;
                 const quadHex = def ? QUAD_COLOR[def.quadrant] : '#c49a4c';
                 const itemElem = def ? getEquipmentElement(def.id) : null;
+                const activeHotkey = activeHotkeyByGrid.get(gIdx);
 
                 return (
                   <div
                     key={gIdx}
                     onMouseEnter={() => {
+                      if (selectedGrid !== null && selectedGrid !== gIdx) {
+                        setPreviewAction({
+                          kind: 'swap_slots',
+                          fromGrid: selectedGrid,
+                          toGrid: gIdx,
+                        });
+                      } else {
+                        setPreviewAction(null);
+                      }
                       if (def) {
                         const recipe = getRecipeNames(def, lang);
+                        const activeStr = def.activeName
+                          ? `⚡ ${t.activeGearBadge} [${activeHotkey ?? '-'}] ${def.activeName} (${def.activeCooldown ?? 14}s): ${def.activeDesc ?? ''}`
+                          : '';
                         setHoverDetail({
                           title: `${lang === 'zh' ? stripStar(def.cnName) : def.name} (T${def.tier} · ${QUADRANT_LABEL[lang][def.quadrant]})`,
-                          subtitle: `${def.passiveDesc}${recipe ? ` · ${recipe}` : ''}`,
+                          subtitle: `${activeStr}${activeStr ? ' · ' : ''}${def.passiveDesc}${recipe ? ` · ${recipe}` : ''}`,
                           accent: quadHex,
                         });
                       }
                     }}
+                    onMouseLeave={() => setPreviewAction(null)}
                     className={`relative p-2.5 rounded-xl border-2 min-h-[166px] flex flex-col justify-between transition-all ${
                       locked
                         ? 'bg-[#0b0c12] border-[#ef4444]/35 opacity-45'
@@ -673,12 +751,30 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                                   </span>
                                 ))}
                               </div>
+                              {def.activeName && (
+                                <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#2a210f] border border-[#f5c969]/50 text-[10px] font-bold text-[#fde047] max-w-full truncate">
+                                  <Zap className="w-2.5 h-2.5 shrink-0" />
+                                  <span className="truncate">
+                                    {activeHotkey ? `[${activeHotkey}] ` : ''}
+                                    {def.activeName}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           </button>
                           <button
                             type="button"
-                            aria-label={t.sellFor(Math.round(def.cost * 0.7))}
-                            title={t.sellFor(Math.round(def.cost * 0.7))}
+                            aria-label={t.sellFor(
+                              Math.round(def.cost * ECONOMY_BALANCE_SHEET.sellRefundRate),
+                            )}
+                            title={t.sellFor(
+                              Math.round(def.cost * ECONOMY_BALANCE_SHEET.sellRefundRate),
+                            )}
+                            onMouseEnter={(e) => {
+                              e.stopPropagation();
+                              setPreviewAction({ kind: 'sell_slot', gridIndex: gIdx });
+                            }}
+                            onMouseLeave={() => setPreviewAction(null)}
                             onClick={() => onSellEquipment(gIdx)}
                             className="p-1 text-[#7f7a70] hover:text-[#f87171] cursor-pointer shrink-0"
                           >
@@ -702,8 +798,27 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                               <button
                                 key={sIdx}
                                 type="button"
-                                onMouseEnter={() => {
-                                  if (cDef && chip) {
+                                onMouseEnter={(e) => {
+                                  e.stopPropagation();
+                                  if (selectedChipUid) {
+                                    const benchCh = player.shop.chipBench.find(
+                                      (b) => b.uid === selectedChipUid,
+                                    );
+                                    if (benchCh) {
+                                      setPreviewAction({
+                                        kind: 'socket_chip',
+                                        chipId: benchCh.chipId,
+                                        level: benchCh.level,
+                                        targetGrid: gIdx,
+                                        targetSocket: sIdx,
+                                      });
+                                    }
+                                  } else if (cDef && chip) {
+                                    setPreviewAction({
+                                      kind: 'unsocket_chip',
+                                      gridIndex: gIdx,
+                                      socketIndex: sIdx,
+                                    });
                                     const tags = getChipTags(cDef, lang);
                                     setHoverDetail({
                                       title: `${lang === 'zh' ? cDef.cnName : cDef.name} Lv.${chip.level}${mult > 1 ? ` (×${mult})` : ''}`,
@@ -712,6 +827,7 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                                     });
                                   }
                                 }}
+                                onMouseLeave={() => setPreviewAction(null)}
                                 onClick={(e) =>
                                   handleSocketClick(e, gIdx, sIdx, chip?.uid ?? null)
                                 }
@@ -874,6 +990,11 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                         onClick={() => setSelectedChipUid(active ? null : ch.uid)}
                         onMouseEnter={() => {
                           if (def) {
+                            setPreviewAction({
+                              kind: 'socket_chip',
+                              chipId: def.id,
+                              level: ch.level,
+                            });
                             setHoverDetail({
                               title: `${lang === 'zh' ? def.cnName : def.name} Lv.${ch.level}`,
                               subtitle: getChipTags(def, lang)
@@ -883,6 +1004,7 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                             });
                           }
                         }}
+                        onMouseLeave={() => setPreviewAction(null)}
                         className={`px-2.5 py-1 text-[11px] rounded-md border cursor-pointer font-medium transition-colors ${
                           active
                             ? 'bg-[#e0aa40] text-[#0d0e14] border-[#fef08a] font-bold'
@@ -930,10 +1052,83 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
               </div>
             </div>
 
-            {/* Sleek Hover Detail Strip (Minimal Text on Cards, Full Clarity on Hover) */}
-            <div className="px-3.5 py-2 rounded-lg bg-[#0b0d14] border border-white/10 text-xs flex items-center gap-2.5 min-h-[36px]">
-              {hoverDetail ? (
+            {/* Live Stat (+/-) & Effect (+/-) Diff Inspector */}
+            <div
+              data-testid="live-diff-inspector"
+              className="px-3.5 py-2.5 rounded-xl bg-[#0b0d14] border border-[#c49a4c]/35 text-xs min-h-[78px] flex flex-col justify-center gap-1.5"
+            >
+              {previewDiff ? (
                 <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[#fde68a]">
+                      {lang === 'zh' ? previewDiff.cnTitle : previewDiff.title}
+                    </span>
+                    <span className="text-[11px] text-[#9c9689] truncate">
+                      {lang === 'zh' ? previewDiff.cnSubtitle : previewDiff.subtitle}
+                    </span>
+                  </div>
+
+                  {/* Numeric Stat (+/-) Delta Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono-num">
+                    {previewDiff.statDeltas.length > 0 ? (
+                      previewDiff.statDeltas.map((sd) => {
+                        const pos = sd.delta > 0;
+                        const fmtVal = (v: number) =>
+                          sd.decimals ? v.toFixed(sd.decimals) : String(Math.round(v));
+                        return (
+                          <span
+                            key={sd.key}
+                            className={`px-2 py-0.5 rounded border text-[11px] font-bold ${
+                              pos
+                                ? 'bg-[#0f2b20] border-[#34d399]/50 text-[#6ee7b7]'
+                                : 'bg-[#33131b] border-[#f43f5e]/55 text-[#fda4af]'
+                            }`}
+                          >
+                            {lang === 'zh' ? sd.cnLabel : sd.label}{' '}
+                            {pos ? '+' : ''}
+                            {fmtVal(sd.delta)}
+                            {sd.suffix ?? ''}
+                          </span>
+                        );
+                      })
+                    ) : (
+                      <span className="text-[11px] text-[#8f897e]">
+                        {t.previewNoStatDelta}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Effect (+/-) Synergy, Active & Curse Deltas */}
+                  {(previewDiff.addedEffects.length > 0 ||
+                    previewDiff.removedEffects.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {previewDiff.addedEffects.map((ef, idx) => (
+                        <span
+                          key={`add_${idx}`}
+                          className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                            ef.tone === 'active'
+                              ? 'bg-[#2c210d] border-[#f5c969]/55 text-[#fde047]'
+                              : ef.tone === 'synergy'
+                                ? 'bg-[#122640] border-[#60a5fa]/55 text-[#93c5fd]'
+                                : 'bg-[#102c22] border-[#34d399]/45 text-[#6ee7b7]'
+                          }`}
+                        >
+                          + {lang === 'zh' ? ef.cnText : ef.text}
+                        </span>
+                      ))}
+                      {previewDiff.removedEffects.map((ef, idx) => (
+                        <span
+                          key={`rem_${idx}`}
+                          className="px-2 py-0.5 rounded border text-[11px] font-semibold bg-[#33131b] border-[#f43f5e]/55 text-[#fda4af]"
+                        >
+                          - {lang === 'zh' ? ef.cnText : ef.text}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : hoverDetail ? (
+                <div className="flex flex-wrap items-center gap-2">
                   <span
                     className="font-bold shrink-0"
                     style={{ color: hoverDetail.accent }}
@@ -941,16 +1136,16 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                     {hoverDetail.title}
                   </span>
                   <span className="text-white/25">·</span>
-                  <span className="text-[#c7beaa] truncate">{hoverDetail.subtitle}</span>
-                </>
+                  <span className="text-[#c7beaa] leading-snug">{hoverDetail.subtitle}</span>
+                </div>
               ) : (
                 <span className="text-[#7c776e]">{t.hoverTipDefault}</span>
               )}
             </div>
           </div>
 
-          {/* RIGHT 5 COLS: VIVID ROGUELIKE BLACK MARKET SHOP */}
-          <div className="lg:col-span-5 flex flex-col gap-3">
+          {/* RIGHT 5 COLS: VIVID ROGUELIKE BLACK MARKET SHOP (8 OFFERS + FILTERS) */}
+          <div className="lg:col-span-5 flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="font-display text-base font-bold text-[#fbf4e4]">
@@ -976,24 +1171,60 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="reroll-btn"
                   onClick={onReroll}
-                  disabled={player.gold < player.shop.rerollCost}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#e0aa40] hover:bg-[#f0be59] disabled:opacity-35 text-xs font-bold text-[#0d0e14] rounded-lg cursor-pointer font-mono-num whitespace-nowrap shrink-0"
+                  disabled={!canReroll}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 disabled:opacity-35 text-xs font-bold rounded-lg cursor-pointer font-mono-num whitespace-nowrap shrink-0 transition-colors ${
+                    freeRerolls > 0
+                      ? 'bg-[#34d399] hover:bg-[#6ee7b7] text-[#071612]'
+                      : 'bg-[#e0aa40] hover:bg-[#f0be59] text-[#0d0e14]'
+                  }`}
                 >
                   <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t.reroll(player.shop.rerollCost)}</span>
+                  <span>
+                    {freeRerolls > 0
+                      ? t.freeReroll(freeRerolls)
+                      : t.reroll(player.shop.rerollCost)}
+                  </span>
                 </button>
               </div>
             </div>
 
+            {/* Shop Filter Tabs (All / Gear / Chips) */}
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: t.filterAll(player.shop.offers.length) },
+                  { id: 'equipment', label: t.filterGear(gearOffersCount) },
+                  { id: 'chip', label: t.filterChips(chipOffersCount) },
+                ] as const
+              ).map((tab) => {
+                const active = shopFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setShopFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#262b40] border-[#f5c969] text-[#fde68a]'
+                        : 'bg-[#0e111a] border-white/10 text-[#9c9689] hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Vivid Minimal-Text Roguelike Offer Cards */}
-            <div className="space-y-2.5">
-              {player.shop.offers.length === 0 ? (
+            <div className="space-y-2 max-h-[560px] overflow-y-auto panel-scroll pr-1">
+              {visibleOffers.length === 0 ? (
                 <div className="p-8 bg-[#0c0f17] border border-white/10 rounded-xl text-center text-xs text-[#8f897e]">
                   {t.shopEmpty}
                 </div>
               ) : (
-                player.shop.offers.map((offer) => {
+                visibleOffers.map((offer) => {
                   const isEq = offer.kind === 'equipment';
                   const eq = isEq ? EQUIPMENT_BY_ID[offer.defId] : null;
                   const ch = !isEq ? CHIP_BY_ID[offer.defId] : null;
@@ -1037,15 +1268,18 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                   return (
                     <div
                       key={offer.offerId}
+                      data-shop-offer={offer.defId}
                       onMouseEnter={() => {
                         if (eq) {
+                          setPreviewAction({ kind: 'equip_offer', defId: eq.id });
                           const rec = getRecipeNames(eq, lang);
                           setHoverDetail({
                             title: `${itemName} · ${QUADRANT_LABEL[lang][eq.quadrant]} T${eq.tier}`,
-                            subtitle: `${eq.passiveDesc}${rec ? ` · ${rec}` : ''}`,
+                            subtitle: `${eq.activeName ? `⚡ ${eq.activeName} (${eq.activeCooldown ?? 14}s) · ` : ''}${eq.passiveDesc}${rec ? ` · ${rec}` : ''}`,
                             accent,
                           });
                         } else if (ch) {
+                          setPreviewAction({ kind: 'socket_chip', chipId: ch.id, level: 1 });
                           setHoverDetail({
                             title: `${itemName} (${ch.id})`,
                             subtitle: ch.isOverclock
@@ -1057,6 +1291,7 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                           });
                         }
                       }}
+                      onMouseLeave={() => setPreviewAction(null)}
                       className="p-2.5 rounded-xl border-2 bg-[#161a28] hover:bg-[#1c2134] transition-colors flex items-center gap-3"
                       style={{ borderColor: `${accent}55` }}
                     >
@@ -1116,7 +1351,7 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                           )}
                         </div>
 
-                        {/* Color-Coded Minimal-Text Stat Tags */}
+                        {/* Color-Coded Minimal-Text Stat Tags + Active Skill Badge */}
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           {statTags.map((tg, i) => (
                             <span
@@ -1126,6 +1361,14 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
                               {tg.label}
                             </span>
                           ))}
+                          {isEq && eq?.activeName && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded border bg-[#2c210e] border-[#f5c969]/55 text-[#fde047] leading-tight">
+                              <Zap className="w-2.5 h-2.5 shrink-0" />
+                              <span>
+                                {t.activeGearBadge}: {eq.activeName} ({eq.activeCooldown ?? 14}s)
+                              </span>
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -1177,6 +1420,243 @@ export const CircuitShopOverlay: React.FC<CircuitShopOverlayProps> = ({
           </div>
         </div>
       </div>
+
+      {/* IN-FORGE CIRCUIT MECHANICS & BUILD/PRICE BALANCE SHEET MODAL */}
+      {guideOpen && (
+        <div
+          data-testid="circuit-guide-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: 'rgba(6, 8, 13, 0.88)' }}
+          onClick={() => setGuideOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl max-h-[88vh] bg-[#111522] border-2 border-[#c49a4c]/60 rounded-xl flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-white/12 bg-[#0b0d14]">
+              <div className="flex items-center gap-2.5">
+                <BookOpen className="w-5 h-5 text-[#f5c969]" />
+                <h3 className="font-display text-lg font-bold text-[#fbf4e4]">
+                  {t.guideTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Guide"
+                onClick={() => setGuideOpen(false)}
+                className="p-1.5 rounded-lg bg-[#1c2133] hover:bg-[#2a314b] text-[#e2ddd0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Guide Tabs */}
+            <div className="flex items-center gap-2 px-5 pt-3 border-b border-white/10 bg-[#0e111b]">
+              <button
+                type="button"
+                data-guide-tab="circuit"
+                onClick={() => setGuideTab('circuit')}
+                className={`px-4 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                  guideTab === 'circuit'
+                    ? 'border-[#f5c969] text-[#fde68a]'
+                    : 'border-transparent text-[#9c9689] hover:text-white'
+                }`}
+              >
+                {t.guideTabCircuit}
+              </button>
+              <button
+                type="button"
+                data-guide-tab="economy"
+                onClick={() => setGuideTab('economy')}
+                className={`px-4 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                  guideTab === 'economy'
+                    ? 'border-[#f5c969] text-[#fde68a]'
+                    : 'border-transparent text-[#9c9689] hover:text-white'
+                }`}
+              >
+                {t.guideTabEconomy}
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto panel-scroll p-5">
+              {guideTab === 'circuit' ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-xl bg-[#151a2a] border border-[#f5c969]/35 space-y-2">
+                    <div className="font-display text-sm font-bold text-[#fde047] flex items-center gap-2">
+                      <Zap className="w-4 h-4" />
+                      <span>
+                        {lang === 'zh'
+                          ? '1. 装备主动技 [1] [2] [3]'
+                          : '1. Active Gear Hotkeys [1] [2] [3]'}
+                      </span>
+                    </div>
+                    <p className="text-[#d6cfc0] leading-relaxed">
+                      {lang === 'zh'
+                        ? '每件 T1 / T2 / T3 装备都拥有独立的主动战斗技能（如闪电斩、陨石轰击、磁暴护盾、全队治疗）。装备后，前 3 件主动装备会自动绑定到屏幕下方快捷栏 [1] / [2] / [3]，按数字键或鼠标点击即可瞬间释放！'
+                        : 'Every T1, T2, and T3 item carries a real combat Active Skill (dash bursts, shields, meteor novas, heals). The first 3 equipped items automatically bind to [1], [2], and [3] on your HUD action dock — press 1/2/3 or click to trigger!'}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#151a2a] border border-[#4fd1a5]/35 space-y-2">
+                    <div className="font-display text-sm font-bold text-[#5eead4] flex items-center gap-2">
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {lang === 'zh'
+                          ? '2. 2×3 黄铜导管对齐共鸣'
+                          : '2. 2×3 Brass Conduit Alignment'}
+                      </span>
+                    </div>
+                    <p className="text-[#d6cfc0] leading-relaxed">
+                      {lang === 'zh'
+                        ? 'T2 装备带 2 个金边导管口，T3 装备带四向全导管。点击两格即可自由互换位置，当相邻装备的金边接口面对面相连时，会亮起翡翠导管并激活跨系共鸣（魔剑士、重装引擎、星界涌动等）。可用【导管扳手】顺时针旋转接口方向。'
+                        : 'T2 gear has 2 brass edge ports and T3 gear has all 4. Click any two slots to swap positions; when adjacent brass ports touch, an emerald conduit lights up and activates cross-quadrant synergies. Use the Conduit Wrench tool to rotate ports 90°.'}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#151a2a] border border-[#6ea8fe]/35 space-y-2">
+                    <div className="font-display text-sm font-bold text-[#93c5fd] flex items-center gap-2">
+                      <Flame className="w-4 h-4" />
+                      <span>
+                        {lang === 'zh'
+                          ? '3. 四元素共鸣 & 双元素反应'
+                          : '3. Elemental Resonance & Dual Reactions'}
+                      </span>
+                    </div>
+                    <p className="text-[#d6cfc0] leading-relaxed">
+                      {lang === 'zh'
+                        ? '所有装备与芯片都归属 ⚡雷弧 / ❄霜寒 / ☣剧毒 / 🔥炽焰 之一。相邻槽位存在同元素装备或芯片即激活 Lv.1 / Lv.2 / Lv.3 元素共鸣；同时激活两种元素还会触发强力双元素反应（超导、超载、融化、瘟疫之火等）！'
+                        : 'All gear and chips carry ⚡Volt, ❄Frost, ☣Venom, or 🔥Pyro affinity. Adjacent matching circuits unlock Lv.1/2/3 Elemental Resonance, and pairing two active elements triggers Dual Reactions (Superconduct, Overload, Meltdown, Biosurge, etc.).'}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#151a2a] border border-[#e86f58]/35 space-y-2">
+                    <div className="font-display text-sm font-bold text-[#fca5a5] flex items-center gap-2">
+                      <Wrench className="w-4 h-4" />
+                      <span>
+                        {lang === 'zh'
+                          ? '4. 芯片自动融合 & 实时 +/- 预览'
+                          : '4. Chip Auto-Merge & Live +/- Diffs'}
+                      </span>
+                    </div>
+                    <p className="text-[#d6cfc0] leading-relaxed">
+                      {lang === 'zh'
+                        ? '购买同名芯片会自动 2 合 1 升星（最高 Lv.4，工坊锤可破限 Lv.5）。拓扑芯片（超频增压/并联/纵向电容）能成倍放大所在装备或相邻格位。鼠标悬停任何商品、芯片或槽位，底部预览栏会实时算出精确的绿色 + 与红色 - 面板变化！'
+                        : 'Buying a duplicate chip automatically merges 2→1 up to Lv.4 (Lv.5 via Mythic Hammer). Topology chips amplify item stats or neighboring sockets. Hover any offer, chip, slot, or Sell button to inspect exact green + and red - stat & synergy deltas!'}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 text-xs">
+                  {/* Top Summary Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono-num">
+                    <div className="p-3 rounded-lg bg-[#151a2a] border border-white/10">
+                      <div className="text-[10px] text-[#9c9689]">
+                        {lang === 'zh' ? '初始启动资金' : 'Starting Gold'}
+                      </div>
+                      <div className="text-base font-extrabold text-[#fde047] mt-0.5">
+                        {ECONOMY_BALANCE_SHEET.startingGold}G
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-[#151a2a] border border-white/10">
+                      <div className="text-[10px] text-[#9c9689]">
+                        {lang === 'zh' ? '每次刷新货架' : 'Offers / Roll'}
+                      </div>
+                      <div className="text-base font-extrabold text-[#93c5fd] mt-0.5">
+                        {ECONOMY_BALANCE_SHEET.offersPerRoll} (
+                        {ECONOMY_BALANCE_SHEET.equipmentOffersPerRoll}+
+                        {ECONOMY_BALANCE_SHEET.chipOffersPerRoll})
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-[#151a2a] border border-white/10">
+                      <div className="text-[10px] text-[#9c9689]">
+                        {lang === 'zh' ? '每关首刷 & 递增' : 'Reroll Curve'}
+                      </div>
+                      <div className="text-base font-extrabold text-[#6ee7b7] mt-0.5">
+                        0G → {ECONOMY_BALANCE_SHEET.baseRerollCost}G
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-[#151a2a] border border-white/10">
+                      <div className="text-[10px] text-[#9c9689]">
+                        {lang === 'zh' ? '装备出售返还' : 'Sell Refund'}
+                      </div>
+                      <div className="text-base font-extrabold text-[#fca5a5] mt-0.5">
+                        {Math.round(ECONOMY_BALANCE_SHEET.sellRefundRate * 100)}%
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Build & Price Balance Sheet Table */}
+                  <div className="overflow-x-auto rounded-xl border border-white/12">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-[#0b0d14] text-[11px] text-[#c7beaa] border-b border-white/10">
+                          <th className="py-2.5 px-3 font-bold">
+                            {lang === 'zh' ? '构筑档位' : 'Build Tier'}
+                          </th>
+                          <th className="py-2.5 px-3 font-bold">
+                            {lang === 'zh' ? '价格区间' : 'Price Range'}
+                          </th>
+                          <th className="py-2.5 px-3 font-bold">
+                            {lang === 'zh' ? '孔位 / 规格' : 'Sockets / Spec'}
+                          </th>
+                          <th className="py-2.5 px-3 font-bold">
+                            {lang === 'zh' ? '核心定位与机制' : 'Role & Value'}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/8 bg-[#141826]">
+                        {ECONOMY_BALANCE_SHEET.tiers.map((row) => (
+                          <tr key={row.tier}>
+                            <td className="py-2.5 px-3 font-bold text-[#fbf4e4] whitespace-nowrap">
+                              {lang === 'zh' ? row.cnTier : row.tier}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono-num font-bold text-[#fde047] whitespace-nowrap">
+                              {row.priceRange}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono-num text-[#93c5fd] whitespace-nowrap">
+                              {row.sockets}
+                            </td>
+                            <td className="py-2.5 px-3 text-[#d6cfc0]">
+                              {lang === 'zh' ? row.cnRole : row.role}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Stage Income & Power Curve */}
+                  <div className="rounded-xl border border-white/12 overflow-hidden">
+                    <div className="px-3 py-2 bg-[#0b0d14] text-[11px] font-bold text-[#e8be63] border-b border-white/10">
+                      {lang === 'zh'
+                        ? '三幕经济产出与成型节奏（轻松每关刷新 3~5 次）'
+                        : 'Act Gold Income & Target Power Curve (3–5 Rerolls per Stage)'}
+                    </div>
+                    <div className="divide-y divide-white/8 bg-[#141826]">
+                      {ECONOMY_BALANCE_SHEET.stageIncome.map((st) => (
+                        <div
+                          key={st.act}
+                          className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span className="font-bold text-white">
+                            {lang === 'zh' ? st.cnAct : st.act}
+                          </span>
+                          <span className="font-mono-num font-bold text-[#6ee7b7]">
+                            {st.income}
+                          </span>
+                          <span className="text-[#c7beaa]">
+                            {lang === 'zh' ? st.cnTarget : st.target}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -7,6 +7,7 @@ import { LobbyOverlay } from './components/LobbyOverlay';
 import { GameHud } from './components/GameHud';
 import { CircuitShopOverlay } from './components/CircuitShopOverlay';
 import { StatusModals } from './components/StatusModals';
+import { getPresetsForHero } from './shared/catalog';
 import { getInitialLang, saveLang, type Lang } from './shared/i18n';
 import type { AvatarSigil, HeroId } from './shared/types';
 
@@ -16,9 +17,19 @@ export default function App() {
   const lan = useLanClient();
   const [lang, setLang] = useState<Lang>(getInitialLang);
   const [screen, setScreen] = useState<ShellScreen>('title');
+  const [selectedHero, setSelectedHero] = useState<HeroId>('lyn');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('lyn_crit_barrage');
   const [paused, setPaused] = useState(false);
   const [boardOpen, setBoardOpen] = useState(false);
   const [muted, setMuted] = useState(false);
+
+  const handleSelectTitleHero = useCallback((heroId: HeroId) => {
+    setSelectedHero(heroId);
+    const presets = getPresetsForHero(heroId);
+    if (presets[0]) {
+      setSelectedPresetId(presets[0].id);
+    }
+  }, []);
 
   const toggleLang = useCallback(() => {
     setLang((prev) => {
@@ -90,13 +101,14 @@ export default function App() {
       setBoardOpen(false);
       lan.createRoom({
         playerName: lang === 'zh' ? '特工 1 号' : 'Agent 1',
-        heroId: 'lyn',
+        heroId: selectedHero,
+        buildPresetId: selectedPresetId,
         difficulty: 1,
         quickStart: true,
         skipDoorPrize,
       });
     },
-    [lan.createRoom, lang],
+    [lan.createRoom, lang, selectedHero, selectedPresetId],
   );
 
   // Support ?autostart=1 and ?room=XXXX Wi-Fi invite links on load
@@ -170,7 +182,9 @@ export default function App() {
     });
   };
 
-  const handleCastSkillFromHud = (skill: 'Q' | 'W' | 'E' | 'R' | 'DASH') => {
+  const handleCastSkillFromHud = (
+    skill: 'Q' | 'W' | 'E' | 'R' | 'DASH' | 'ITEM_1' | 'ITEM_2' | 'ITEM_3',
+  ) => {
     if (!localPlayer) return;
     lan.sendInput({
       seq: Date.now() % 100000,
@@ -225,6 +239,10 @@ export default function App() {
           connected={lan.connected}
           lanUrl={primaryLanUrl}
           activeRoomCount={lan.rooms.length}
+          selectedHero={selectedHero}
+          selectedPresetId={selectedPresetId}
+          onSelectHero={handleSelectTitleHero}
+          onSelectPreset={setSelectedPresetId}
           onQuickStart={() => handleQuickStart(false)}
           onOpenLobby={() => {
             lan.refreshRooms();
@@ -250,6 +268,7 @@ export default function App() {
             roomName: string;
             broadcasting: boolean;
             heroId: HeroId;
+            buildPresetId?: string;
             avatarSigil: AvatarSigil;
             difficulty: number;
           }) => lan.createRoom(opts)}
@@ -258,10 +277,12 @@ export default function App() {
             playerName: string,
             heroId: HeroId,
             avatarSigil: AvatarSigil,
-          ) => lan.joinRoom(code, playerName, heroId, avatarSigil)}
+            buildPresetId?: string,
+          ) => lan.joinRoom(code, playerName, heroId, avatarSigil, buildPresetId)}
           onLeaveRoom={lan.leaveRoom}
           onScanRooms={lan.scanLanRooms}
           onSelectHero={lan.selectHero}
+          onSelectPreset={lan.selectBuildPreset}
           onSelectSigil={lan.selectSigil}
           onSetBroadcast={(broadcasting: boolean) => lan.setRoomSettings({ broadcasting })}
           onSetDifficulty={lan.setDifficulty}

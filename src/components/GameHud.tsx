@@ -1,6 +1,6 @@
 import React from 'react';
 import { Coins, Cpu, Pause, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
-import { HEROES } from '../shared/catalog';
+import { EQUIPMENT_BY_ID, HEROES } from '../shared/catalog';
 import {
   getBossDisplayName,
   getStageDisplayName,
@@ -9,6 +9,7 @@ import {
   type Lang,
 } from '../shared/i18n';
 import type { NetRoomSnapshot } from '../shared/types';
+import { EquipmentArt } from './GameArtIcons';
 
 interface GameHudProps {
   lang: Lang;
@@ -19,7 +20,9 @@ interface GameHudProps {
   onToggleMute: () => void;
   onToggleBoard: () => void;
   onTogglePause: () => void;
-  onCastSkill: (skill: 'Q' | 'W' | 'E' | 'R' | 'DASH') => void;
+  onCastSkill: (
+    skill: 'Q' | 'W' | 'E' | 'R' | 'DASH' | 'ITEM_1' | 'ITEM_2' | 'ITEM_3',
+  ) => void;
 }
 
 const RevivePip: React.FC<{ filled: boolean }> = ({ filled }) => (
@@ -73,6 +76,25 @@ export const GameHud: React.FC<GameHudProps> = ({
   );
   const manaPct =
     me.maxMana > 0 ? Math.max(0, Math.min(100, (me.mana / me.maxMana) * 100)) : 0;
+
+  const activeGearSlots = me.board
+    .map((item, gridIdx) => {
+      if (!item) return null;
+      const def = EQUIPMENT_BY_ID[item.defId];
+      if (!def?.activeName) return null;
+      return {
+        gridIdx,
+        def,
+        cd: me.itemCooldowns?.[gridIdx] ?? 0,
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .slice(0, 3);
+  const activeSkillKeys: ('ITEM_1' | 'ITEM_2' | 'ITEM_3')[] = [
+    'ITEM_1',
+    'ITEM_2',
+    'ITEM_3',
+  ];
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4">
@@ -460,7 +482,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.currentTarget.blur();
                 onCastSkill('DASH');
               }}
-              className="relative w-[68px] h-[54px] rounded-lg border border-[#4fd1a5]/45 bg-[#152424] hover:bg-[#1d3230] px-2 py-1.5 flex flex-col justify-between text-left cursor-pointer"
+              className="relative w-[64px] h-[54px] rounded-lg border border-[#4fd1a5]/45 bg-[#152424] hover:bg-[#1d3230] px-2 py-1.5 flex flex-col justify-between text-left cursor-pointer"
             >
               <span className="text-[10px] font-mono-num text-[#5eead4] font-bold">
                 SPACE
@@ -475,6 +497,67 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
               )}
             </button>
+          </div>
+
+          {/* Active Gear Bar ([1] [2] [3]) */}
+          <div
+            data-testid="active-gear-hud"
+            className="pl-3 border-l border-white/12 flex items-center gap-1.5"
+          >
+            {[0, 1, 2].map((ordinal) => {
+              const entry = activeGearSlots[ordinal];
+              const hotkey = String(ordinal + 1);
+              if (!entry) {
+                return (
+                  <div
+                    key={ordinal}
+                    className="w-[54px] h-[54px] rounded-lg border border-dashed border-white/12 bg-[#0c0e15] flex flex-col items-center justify-center text-[#5c5850]"
+                    title={t.activeSlotEmpty}
+                  >
+                    <span className="text-[10px] font-mono-num font-bold">[{hotkey}]</span>
+                    <span className="text-[9px] mt-0.5">—</span>
+                  </div>
+                );
+              }
+              const ready = entry.cd <= 0.05;
+              const itemTitle = lang === 'zh' ? entry.def.cnName.replace(/^★\s*/, '') : entry.def.name;
+              return (
+                <button
+                  key={entry.gridIdx}
+                  type="button"
+                  tabIndex={-1}
+                  data-active-slot={hotkey}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCastSkill(activeSkillKeys[ordinal]);
+                  }}
+                  title={`[${hotkey}] ${entry.def.activeName} (${itemTitle}) — ${entry.def.activeDesc ?? ''}`}
+                  className="relative w-[84px] h-[54px] rounded-lg border text-left px-2 py-1 flex flex-col justify-between transition-colors cursor-pointer overflow-hidden"
+                  style={{
+                    backgroundColor: ready ? '#211c12' : '#11131b',
+                    borderColor: ready ? 'rgba(245, 201, 105, 0.75)' : 'rgba(255,255,255,0.14)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-mono-num font-extrabold text-[#fde047]">
+                      [{hotkey}]
+                    </span>
+                    <EquipmentArt def={entry.def} size={20} />
+                  </div>
+                  <div className="text-[10px] font-bold text-[#fbf4e4] truncate leading-tight">
+                    {entry.def.activeName}
+                  </div>
+                  {!ready && (
+                    <div
+                      className="absolute inset-0 rounded-lg flex items-center justify-center font-mono-num text-sm font-bold text-white"
+                      style={{ backgroundColor: 'rgba(8, 10, 14, 0.8)' }}
+                    >
+                      {entry.cd.toFixed(1)}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {/* Local Vitality Mini Bars */}

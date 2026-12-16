@@ -1,12 +1,18 @@
 import {
+  BUILD_PRESET_BY_ID,
   CHIP_BY_ID,
   CHIP_CATALOG,
+  ECONOMY_BALANCE_SHEET,
   EQUIPMENT_BY_ID,
   EQUIPMENT_CATALOG,
+  getPresetsForHero,
   HEROES,
 } from './catalog';
 import type {
   ActiveConduitLink,
+  BuildPreviewDiff,
+  BuildPreviewEffectDelta,
+  BuildPreviewStatDelta,
   ChipPool,
   ComputedBuildStats,
   ConduitDir,
@@ -642,6 +648,22 @@ export function computeBuildStats(
       maxHp += 250;
       tacticalSplitBonus += 2;
     }
+    if (sid === 'S_ARE_1') {
+      aoeBonus += 35;
+      attackSpeedPct += 20;
+    }
+    if (sid === 'S_ARE_2') {
+      lifeSteal += 18;
+      critDamage += 30;
+    }
+    if (sid === 'S_SER_1') {
+      maxShield += 160;
+      spellAmp += 20;
+    }
+    if (sid === 'S_SER_2') {
+      cdr += 18;
+      extraProjectiles += 1;
+    }
     if (sid === 'S_SHR_2') {
       lifeSteal += 15;
       spellLifesteal += 15;
@@ -1061,7 +1083,7 @@ export function getUpgradeCostForRecipe(
     }
   }
   return {
-    cost: Math.max(250, def.cost - discount),
+    cost: Math.max(120, def.cost - discount),
     consumes,
   };
 }
@@ -1106,15 +1128,17 @@ export function generateShopOffers(params: {
   }
   const priceMult = Math.max(0.55, 1 - discountPct);
 
+  const totalOffersTarget = ECONOMY_BALANCE_SHEET.offersPerRoll; // 8 offers
+  const equipCountTarget = ECONOMY_BALANCE_SHEET.equipmentOffersPerRoll; // 4 equipment offers
+
   // Keep pinned offers (NO pin penalty!)
-  const pinned = shop.offers.filter((o) => o.pinned).slice(0, 6);
+  const pinned = shop.offers.filter((o) => o.pinned).slice(0, totalOffersTarget);
   const offers: ShopOffer[] = [...pinned];
 
   const usedIds = new Set<string>(pinned.map((o) => o.defId));
   const banned = new Set<string>(shop.bannedIds);
 
-  // Weighted equipment pool (3 equipment slots total unless pinned fills them)
-  const equipCountTarget = 3;
+  // Weighted equipment pool (4 equipment offers unless pinned fills them)
   const currentEquipCount = offers.filter((o) => o.kind === 'equipment').length;
   const neededEquips = Math.max(0, equipCountTarget - currentEquipCount);
 
@@ -1128,9 +1152,9 @@ export function generateShopOffers(params: {
     const weights = candidateEquips.map((e) => {
       let w = e.quadrant === heroQuadrant ? 3.2 : 1.0;
       if (act === 1 && e.tier === 1) w *= 2.4;
-      if (act === 1 && e.tier === 2) w *= 1.3;
+      if (act === 1 && e.tier === 2) w *= 1.45;
       if (act >= 2 && e.tier === 2) w *= 2.2;
-      if (act >= 2 && e.tier === 3) w *= act === 3 ? 2.1 : 0.9;
+      if (act >= 2 && e.tier === 3) w *= act === 3 ? 2.2 : 1.0;
       const pull = computeEquipmentPullMultiplier(e.id, ownedDefIds);
       return w * pull;
     });
@@ -1160,8 +1184,8 @@ export function generateShopOffers(params: {
     });
   }
 
-  // Fill remaining slots (up to 6 total) with Augment Chips (Geometry, Cadence, Topology/Tools, Overclock)
-  const neededChips = Math.max(0, 6 - offers.length);
+  // Fill remaining slots (up to 8 total) with Augment Chips (Geometry, Cadence, Topology/Tools, Overclock)
+  const neededChips = Math.max(0, totalOffersTarget - offers.length);
   const candidateChips = CHIP_CATALOG.filter((c) => !usedIds.has(c.id));
 
   for (let i = 0; i < neededChips && candidateChips.length > 0; i++) {
@@ -1169,8 +1193,8 @@ export function generateShopOffers(params: {
       let w = 1.0;
       if (ownedChipIds.has(c.id) && !c.isTool && !c.isOverclock) w *= 3.0; // easier 2-into-1 upgrades
       if (c.pool === 'topology' && !c.isTool) w *= 1.6;
-      if (c.isTool) w *= act >= 2 ? 1.1 : 0.65;
-      if (c.isOverclock) w *= act >= 2 ? 1.0 : 0.5;
+      if (c.isTool) w *= act >= 2 ? 1.1 : 0.7;
+      if (c.isOverclock) w *= act >= 2 ? 1.05 : 0.55;
       return w;
     });
     const totalW = weights.reduce((a, b) => a + b, 0);
@@ -1203,7 +1227,8 @@ export function generateShopOffers(params: {
 export function createInitialShopState(): PlayerShopState {
   return {
     offers: [],
-    rerollCost: 75,
+    rerollCost: ECONOMY_BALANCE_SHEET.baseRerollCost,
+    freeRerolls: ECONOMY_BALANCE_SHEET.freeRerollsPerStage,
     bannedIds: [],
     bansRemaining: 2,
     chipBench: [],
@@ -1229,14 +1254,433 @@ export function createEquippedItem(
   };
 }
 
-export function getHeroStarterBoard(heroId: HeroId): (EquippedItem | null)[] {
+export function getHeroStarterBoard(
+  heroId: HeroId,
+  buildPresetId?: string,
+): (EquippedItem | null)[] {
   const board: (EquippedItem | null)[] = [null, null, null, null, null, null];
-  const starterByHero: Record<HeroId, string> = {
+  const preset =
+    (buildPresetId && BUILD_PRESET_BY_ID[buildPresetId]?.heroId === heroId
+      ? BUILD_PRESET_BY_ID[buildPresetId]
+      : getPresetsForHero(heroId)[0]) ?? null;
+
+  const fallbackByHero: Record<HeroId, string> = {
     lyn: 'E02',
     viola: 'E12',
     crow: 'E21',
     balk: 'E31',
+    ares: 'E01',
+    seraph: 'E32',
   };
-  board[0] = createEquippedItem(starterByHero[heroId], 0, `starter_${heroId}_0`);
+  const equipId = preset?.starterEquipId ?? fallbackByHero[heroId];
+  const item = createEquippedItem(equipId, 0, `starter_${heroId}_0`);
+  if (preset?.starterChipId && CHIP_BY_ID[preset.starterChipId] && item.sockets.length > 0) {
+    item.sockets[0] = {
+      uid: `starter_chip_${heroId}_0`,
+      chipId: preset.starterChipId,
+      level: 1,
+    };
+  }
+  board[0] = item;
   return board;
+}
+
+// ============================================================================
+// LIVE STAT (+/-) & EFFECT (+/-) DIFF PREVIEW ENGINE FOR FORGE TOOLTIPS
+// ============================================================================
+
+export type BuildPreviewAction =
+  | { kind: 'equip_offer'; defId: string }
+  | { kind: 'socket_chip'; chipId: string; level?: number; targetGrid?: number; targetSocket?: number }
+  | { kind: 'unsocket_chip'; gridIndex: number; socketIndex: number }
+  | { kind: 'swap_slots'; fromGrid: number; toGrid: number }
+  | { kind: 'sell_slot'; gridIndex: number };
+
+function cloneBoard(board: (EquippedItem | null)[]): (EquippedItem | null)[] {
+  return board.map((item) =>
+    item
+      ? {
+          ...item,
+          sockets: item.sockets.map((s) => (s ? { ...s } : null)),
+        }
+      : null,
+  );
+}
+
+export function computeBuildPreviewDiff(params: {
+  heroId: HeroId;
+  level: number;
+  gold: number;
+  board: (EquippedItem | null)[];
+  souvenirs: string[];
+  absorbedPassives: string[];
+  action: BuildPreviewAction;
+}): BuildPreviewDiff | null {
+  const { heroId, level, gold, board, souvenirs, absorbedPassives, action } = params;
+
+  const beforeStats = computeBuildStats(
+    heroId,
+    level,
+    board,
+    souvenirs,
+    absorbedPassives,
+    gold,
+  );
+
+  const nextBoard = cloneBoard(board);
+  let title = '';
+  let cnTitle = '';
+  let subtitle = '';
+  let cnSubtitle = '';
+  const extraAdded: BuildPreviewEffectDelta[] = [];
+  const extraRemoved: BuildPreviewEffectDelta[] = [];
+
+  if (action.kind === 'equip_offer') {
+    const def = EQUIPMENT_BY_ID[action.defId];
+    if (!def) return null;
+    title = `Equip ${def.name}`;
+    cnTitle = `装备 ${def.cnName}`;
+
+    const ownedDefIds = nextBoard
+      .filter((i): i is EquippedItem => i !== null)
+      .map((i) => i.defId);
+    const recipeCalc = getUpgradeCostForRecipe(def.id, ownedDefIds);
+
+    let placeIdx = -1;
+    const salvaged: SocketedChip[] = [];
+
+    if (recipeCalc.consumes.length > 0) {
+      subtitle = `Upgrades from ${recipeCalc.consumes.map((id) => EQUIPMENT_BY_ID[id]?.name ?? id).join(' + ')}`;
+      cnSubtitle = `自动合成升级（消耗 ${recipeCalc.consumes.map((id) => EQUIPMENT_BY_ID[id]?.cnName ?? id).join(' + ')}）`;
+      for (const compId of recipeCalc.consumes) {
+        const idx = nextBoard.findIndex((i) => i?.defId === compId);
+        if (idx !== -1) {
+          if (placeIdx === -1) placeIdx = idx;
+          const old = nextBoard[idx]!;
+          for (const s of old.sockets) if (s) salvaged.push(s);
+          nextBoard[idx] = null;
+        }
+      }
+    } else {
+      placeIdx = nextBoard.findIndex((i) => i === null);
+      if (placeIdx === -1) {
+        placeIdx = 0;
+        subtitle = 'Board full — previewing Slot #1 replacement';
+        cnSubtitle = '格位已满 · 预览替换 #1 槽位效果';
+      } else {
+        subtitle = `Auto-places into Slot #${placeIdx + 1}`;
+        cnSubtitle = `自动装配至 #${placeIdx + 1} 号位`;
+      }
+    }
+
+    const newItem = createEquippedItem(def.id, placeIdx, `preview_${def.id}`);
+    for (let s = 0; s < salvaged.length && s < newItem.sockets.length; s++) {
+      newItem.sockets[s] = salvaged[s];
+    }
+    nextBoard[placeIdx] = newItem;
+
+    if (def.activeName) {
+      extraAdded.push({
+        text: `Active [${def.activeName}] (${def.activeCooldown ?? 14}s CD)`,
+        cnText: `获得主动技【${def.activeName}】(${def.activeCooldown ?? 14}s)`,
+        tone: 'active',
+      });
+    }
+  } else if (action.kind === 'socket_chip') {
+    const cDef = CHIP_BY_ID[action.chipId];
+    if (!cDef) return null;
+    const chipLv = action.level ?? 1;
+    title = `Socket ${cDef.name} Lv.${chipLv}`;
+    cnTitle = `镶嵌 ${cDef.cnName} Lv.${chipLv}`;
+
+    // If tool, just describe effect cleanly
+    if (cDef.isTool) {
+      return {
+        title: cDef.name,
+        cnTitle: cDef.cnName,
+        subtitle: 'Forge Craft Tool',
+        cnSubtitle: '锻造消耗工具',
+        statDeltas: [],
+        addedEffects: [
+          { text: cDef.summary, cnText: cDef.summary, tone: 'buff' },
+        ],
+        removedEffects: [],
+      };
+    }
+
+    let placed = false;
+    if (
+      action.targetGrid !== undefined &&
+      action.targetSocket !== undefined &&
+      nextBoard[action.targetGrid] &&
+      action.targetSocket < nextBoard[action.targetGrid]!.sockets.length
+    ) {
+      const targetItem = nextBoard[action.targetGrid]!;
+      const existing = targetItem.sockets[action.targetSocket];
+      if (existing) {
+        const oldDef = CHIP_BY_ID[existing.chipId];
+        extraRemoved.push({
+          text: `Replaces ${oldDef?.name ?? existing.chipId} Lv.${existing.level}`,
+          cnText: `替换原芯片 ${oldDef?.cnName ?? existing.chipId} Lv.${existing.level}`,
+          tone: 'curse',
+        });
+      }
+      targetItem.sockets[action.targetSocket] = {
+        uid: `preview_chip_${cDef.id}`,
+        chipId: cDef.id,
+        level: chipLv,
+      };
+      subtitle = `Into Slot #${action.targetGrid + 1} · Socket #${action.targetSocket + 1}`;
+      cnSubtitle = `镶嵌至 #${action.targetGrid + 1} 装备 · 插槽 ${action.targetSocket + 1}`;
+      placed = true;
+    }
+
+    // Check if buying merges an existing socketed chip
+    if (!placed) {
+      for (let g = 0; g < nextBoard.length; g++) {
+        const item = nextBoard[g];
+        if (!item) continue;
+        const mergeIdx = item.sockets.findIndex(
+          (s) => s && s.chipId === cDef.id && s.level < 4 && !cDef.isOverclock,
+        );
+        if (mergeIdx !== -1) {
+          const oldLv = item.sockets[mergeIdx]!.level;
+          item.sockets[mergeIdx] = {
+            ...item.sockets[mergeIdx]!,
+            level: oldLv + 1,
+          };
+          subtitle = `Auto-merges in Slot #${g + 1} (Lv.${oldLv} → Lv.${oldLv + 1})`;
+          cnSubtitle = `自动融合升级至 Lv.${oldLv + 1}（#${g + 1} 装备）`;
+          placed = true;
+          break;
+        }
+      }
+    }
+
+    // Otherwise socket into first open socket on board
+    if (!placed) {
+      for (let g = 0; g < nextBoard.length; g++) {
+        const item = nextBoard[g];
+        if (!item) continue;
+        const emptyIdx = item.sockets.findIndex((s) => s === null);
+        if (emptyIdx !== -1) {
+          item.sockets[emptyIdx] = {
+            uid: `preview_chip_${cDef.id}`,
+            chipId: cDef.id,
+            level: chipLv,
+          };
+          subtitle = `Preview socketed into Slot #${g + 1}`;
+          cnSubtitle = `预览镶嵌至 #${g + 1} 号装备空槽`;
+          placed = true;
+          break;
+        }
+      }
+    }
+
+    if (!placed) {
+      subtitle = 'No open sockets on board (goes to Bench)';
+      cnSubtitle = '当前无空插槽（购买后进入芯片暂存台）';
+    }
+
+    if (cDef.isOverclock) {
+      if (cDef.kissSummary) {
+        extraAdded.push({ text: cDef.kissSummary, cnText: cDef.kissSummary, tone: 'buff' });
+      }
+      if (cDef.curseSummary) {
+        extraRemoved.push({ text: cDef.curseSummary, cnText: cDef.curseSummary, tone: 'curse' });
+      }
+    }
+  } else if (action.kind === 'unsocket_chip') {
+    const item = nextBoard[action.gridIndex];
+    const chip = item?.sockets[action.socketIndex];
+    if (!item || !chip) return null;
+    const cDef = CHIP_BY_ID[chip.chipId];
+    title = `Unsocket ${cDef?.name ?? chip.chipId} Lv.${chip.level}`;
+    cnTitle = `卸下 ${cDef?.cnName ?? chip.chipId} Lv.${chip.level}`;
+    subtitle = 'Returns chip to Bench (0G)';
+    cnSubtitle = '无损卸回芯片暂存台';
+    item.sockets[action.socketIndex] = null;
+  } else if (action.kind === 'swap_slots') {
+    const itemA = nextBoard[action.fromGrid];
+    const itemB = nextBoard[action.toGrid];
+    if (!itemA && !itemB) return null;
+    title = `Swap Slot #${action.fromGrid + 1} ⇄ #${action.toGrid + 1}`;
+    cnTitle = `调换 #${action.fromGrid + 1} ⇄ #${action.toGrid + 1} 格位`;
+    subtitle = 'Updates Conduits, Elemental Links & Vertical Capacitors';
+    cnSubtitle = '实时重算导管连接、元素共鸣与纵向电容倍率';
+    nextBoard[action.fromGrid] = itemB ? { ...itemB, gridIndex: action.fromGrid } : null;
+    nextBoard[action.toGrid] = itemA ? { ...itemA, gridIndex: action.toGrid } : null;
+  } else if (action.kind === 'sell_slot') {
+    const item = nextBoard[action.gridIndex];
+    if (!item) return null;
+    const def = EQUIPMENT_BY_ID[item.defId];
+    const refund = Math.round((def?.cost ?? 200) * ECONOMY_BALANCE_SHEET.sellRefundRate);
+    title = `Sell ${def?.name ?? item.defId} (+${refund}G)`;
+    cnTitle = `出售 ${def?.cnName ?? item.defId} (+${refund}G)`;
+    subtitle = 'Socketed chips return safely to Bench';
+    cnSubtitle = '已镶嵌芯片自动安全退回暂存台';
+    nextBoard[action.gridIndex] = null;
+    if (def?.activeName) {
+      extraRemoved.push({
+        text: `Loses Active [${def.activeName}]`,
+        cnText: `失去主动技【${def.activeName}】`,
+        tone: 'curse',
+      });
+    }
+  }
+
+  const afterStats = computeBuildStats(
+    heroId,
+    level,
+    nextBoard,
+    souvenirs,
+    absorbedPassives,
+    gold,
+  );
+
+  const statSpecs: {
+    key: keyof ComputedBuildStats;
+    label: string;
+    cnLabel: string;
+    suffix?: string;
+    decimals?: number;
+    minThreshold?: number;
+  }[] = [
+    { key: 'estimatedDps', label: 'DPS', cnLabel: '秒伤 DPS', minThreshold: 1 },
+    { key: 'attackDamage', label: 'ATK', cnLabel: '攻击力', minThreshold: 1 },
+    { key: 'attackSpeed', label: 'Atk Spd', cnLabel: '攻速', suffix: '/s', decimals: 2, minThreshold: 0.02 },
+    { key: 'critChance', label: 'Crit', cnLabel: '暴击率', suffix: '%', minThreshold: 1 },
+    { key: 'critDamage', label: 'Crit Dmg', cnLabel: '暴击伤害', suffix: '%', minThreshold: 1 },
+    { key: 'spellAmp', label: 'Spell Amp', cnLabel: '法术增幅', suffix: '%', minThreshold: 1 },
+    { key: 'cdr', label: 'CDR', cnLabel: '冷却缩减', suffix: '%', minThreshold: 1 },
+    { key: 'effectiveHp', label: 'EHP', cnLabel: '有效血量', minThreshold: 5 },
+    { key: 'maxShield', label: 'Shield', cnLabel: '护盾上限', minThreshold: 5 },
+    { key: 'armor', label: 'Armor', cnLabel: '护甲', minThreshold: 1 },
+    { key: 'moveSpeed', label: 'Move Spd', cnLabel: '移速', decimals: 1, minThreshold: 0.1 },
+    { key: 'extraProjectiles', label: 'Projectiles', cnLabel: '额外弹道', minThreshold: 1 },
+    { key: 'pierceCount', label: 'Pierce', cnLabel: '穿透数', minThreshold: 1 },
+    { key: 'ricochetBounces', label: 'Ricochet', cnLabel: '弹射次数', minThreshold: 1 },
+  ];
+
+  const statDeltas: BuildPreviewStatDelta[] = [];
+  for (const spec of statSpecs) {
+    const before = Number(beforeStats[spec.key] ?? 0);
+    const after = Number(afterStats[spec.key] ?? 0);
+    const rawDelta = after - before;
+    if (Math.abs(rawDelta) >= (spec.minThreshold ?? 0.5)) {
+      const factor = spec.decimals ? Math.pow(10, spec.decimals) : 1;
+      const delta = Math.round(rawDelta * factor) / factor;
+      if (delta !== 0) {
+        statDeltas.push({
+          key: String(spec.key),
+          label: spec.label,
+          cnLabel: spec.cnLabel,
+          before: Math.round(before * factor) / factor,
+          after: Math.round(after * factor) / factor,
+          delta,
+          suffix: spec.suffix,
+          decimals: spec.decimals,
+        });
+      }
+    }
+  }
+
+  // Diff Elemental Resonances
+  const beforeResMap = new Map(beforeStats.elementalResonances.map((r) => [r.element, r]));
+  const afterResMap = new Map(afterStats.elementalResonances.map((r) => [r.element, r]));
+  for (const [el, afterR] of afterResMap.entries()) {
+    const beforeR = beforeResMap.get(el);
+    if (!beforeR || afterR.tier > beforeR.tier) {
+      extraAdded.push({
+        text: `${afterR.name} Lv.${afterR.tier} (${afterR.summary})`,
+        cnText: `${afterR.cnName} Lv.${afterR.tier}（${afterR.cnSummary}）`,
+        tone: 'synergy',
+      });
+    }
+  }
+  for (const [el, beforeR] of beforeResMap.entries()) {
+    const afterR = afterResMap.get(el);
+    if (!afterR || afterR.tier < beforeR.tier) {
+      extraRemoved.push({
+        text: `${beforeR.name} Lv.${beforeR.tier} lost/downgraded`,
+        cnText: `失去/降级 ${beforeR.cnName} Lv.${beforeR.tier}`,
+        tone: 'curse',
+      });
+    }
+  }
+
+  // Diff Dual-Element Reactions
+  const beforeReactIds = new Set(beforeStats.elementalReactions.map((r) => r.id));
+  const afterReactIds = new Set(afterStats.elementalReactions.map((r) => r.id));
+  for (const r of afterStats.elementalReactions) {
+    if (!beforeReactIds.has(r.id)) {
+      extraAdded.push({
+        text: `Reaction: ${r.name} (${r.summary})`,
+        cnText: `元素反应：${r.cnName}（${r.cnSummary}）`,
+        tone: 'synergy',
+      });
+    }
+  }
+  for (const r of beforeStats.elementalReactions) {
+    if (!afterReactIds.has(r.id)) {
+      extraRemoved.push({
+        text: `Loses Reaction: ${r.name}`,
+        cnText: `失去元素反应：${r.cnName}`,
+        tone: 'curse',
+      });
+    }
+  }
+
+  // Diff Brass Conduit Links
+  const beforeConduits = new Set(beforeStats.conduitLinks.map((c) => `${c.fromGrid}-${c.toGrid}:${c.resonanceId}`));
+  const afterConduits = new Set(afterStats.conduitLinks.map((c) => `${c.fromGrid}-${c.toGrid}:${c.resonanceId}`));
+  for (const c of afterStats.conduitLinks) {
+    if (!beforeConduits.has(`${c.fromGrid}-${c.toGrid}:${c.resonanceId}`)) {
+      extraAdded.push({
+        text: `Conduit: ${c.resonanceName} (${c.description})`,
+        cnText: `导管共鸣：${c.resonanceName}`,
+        tone: 'synergy',
+      });
+    }
+  }
+  for (const c of beforeStats.conduitLinks) {
+    if (!afterConduits.has(`${c.fromGrid}-${c.toGrid}:${c.resonanceId}`)) {
+      extraRemoved.push({
+        text: `Breaks Conduit: ${c.resonanceName}`,
+        cnText: `断开导管：${c.resonanceName}`,
+        tone: 'curse',
+      });
+    }
+  }
+
+  // Diff Special Geometry/Mechanics flags
+  const boolFlags: {
+    key: keyof ComputedBuildStats;
+    en: string;
+    zh: string;
+  }[] = [
+    { key: 'orbitingProjectiles', en: 'Orbiting Blades', zh: '行星环绕弹道' },
+    { key: 'boomerangReturn', en: 'Boomerang Return', zh: '回旋折返弹道' },
+    { key: 'focusLaser', en: 'Focused Laser Beam', zh: '激光收束射线' },
+    { key: 'scorchTrail', en: 'Molten Scorch Trail', zh: '焦土灼烧路径' },
+    { key: 'mirrorRear', en: 'Rear Mirror Shot', zh: '镜像背后齐射' },
+    { key: 'dodgeCounterCast', en: 'Dash Counter Nova', zh: '闪避反击震波' },
+  ];
+  for (const bf of boolFlags) {
+    if (!beforeStats[bf.key] && afterStats[bf.key]) {
+      extraAdded.push({ text: `+ ${bf.en}`, cnText: `激活：${bf.zh}`, tone: 'buff' });
+    } else if (beforeStats[bf.key] && !afterStats[bf.key]) {
+      extraRemoved.push({ text: `- ${bf.en}`, cnText: `失去：${bf.zh}`, tone: 'curse' });
+    }
+  }
+
+  return {
+    title,
+    cnTitle,
+    subtitle,
+    cnSubtitle,
+    statDeltas,
+    addedEffects: extraAdded,
+    removedEffects: extraRemoved,
+  };
 }

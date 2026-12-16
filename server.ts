@@ -289,7 +289,9 @@ async function startServer() {
         });
         const heroId = msg.heroId as HeroId | undefined;
         const avatarSigil = msg.avatarSigil as AvatarSigil | undefined;
-        room.addPlayer(session.playerId, name, heroId, avatarSigil);
+        const buildPresetId =
+          typeof msg.buildPresetId === 'string' ? msg.buildPresetId : undefined;
+        room.addPlayer(session.playerId, name, heroId, avatarSigil, buildPresetId);
         if (typeof msg.difficulty === 'number') {
           room.setDifficulty(session.playerId, msg.difficulty);
         }
@@ -323,7 +325,9 @@ async function startServer() {
         const name = String(msg.playerName ?? 'Player');
         const heroId = msg.heroId as HeroId | undefined;
         const avatarSigil = msg.avatarSigil as AvatarSigil | undefined;
-        room.addPlayer(session.playerId, name, heroId, avatarSigil);
+        const buildPresetId =
+          typeof msg.buildPresetId === 'string' ? msg.buildPresetId : undefined;
+        room.addPlayer(session.playerId, name, heroId, avatarSigil, buildPresetId);
         session.roomCode = code;
         sendJson(ws, { type: 'room:joined', code, playerId: session.playerId });
         broadcastRoomState(room, false);
@@ -344,7 +348,15 @@ async function startServer() {
 
       switch (type) {
         case 'lobby:selectHero':
-          room.selectHero(session.playerId, msg.heroId as HeroId);
+          room.selectHero(
+            session.playerId,
+            msg.heroId as HeroId,
+            typeof msg.buildPresetId === 'string' ? msg.buildPresetId : undefined,
+          );
+          broadcastRoomState(room, false);
+          break;
+        case 'lobby:selectPreset':
+          room.selectBuildPreset(session.playerId, String(msg.buildPresetId ?? ''));
           broadcastRoomState(room, false);
           break;
         case 'lobby:selectSigil':

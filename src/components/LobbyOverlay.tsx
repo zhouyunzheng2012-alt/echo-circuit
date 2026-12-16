@@ -11,7 +11,13 @@ import {
   Users,
   Wifi,
 } from 'lucide-react';
-import { HERO_LIST } from '../shared/catalog';
+import {
+  BUILD_PRESET_BY_ID,
+  CHIP_BY_ID,
+  EQUIPMENT_BY_ID,
+  getPresetsForHero,
+  HERO_LIST,
+} from '../shared/catalog';
 import {
   DIFFICULTIES_I18N,
   HERO_I18N,
@@ -44,6 +50,7 @@ interface LobbyOverlayProps {
     roomName: string;
     broadcasting: boolean;
     heroId: HeroId;
+    buildPresetId?: string;
     avatarSigil: AvatarSigil;
     difficulty: number;
   }) => void;
@@ -52,10 +59,12 @@ interface LobbyOverlayProps {
     playerName: string,
     heroId: HeroId,
     avatarSigil: AvatarSigil,
+    buildPresetId?: string,
   ) => void;
   onLeaveRoom: () => void;
   onScanRooms: () => void;
   onSelectHero: (heroId: HeroId) => void;
+  onSelectPreset: (presetId: string) => void;
   onSelectSigil: (sigil: AvatarSigil) => void;
   onSetBroadcast: (broadcasting: boolean) => void;
   onSetDifficulty: (diff: number) => void;
@@ -80,6 +89,7 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
   onLeaveRoom,
   onScanRooms,
   onSelectHero,
+  onSelectPreset,
   onSelectSigil,
   onSetBroadcast,
   onSetDifficulty,
@@ -97,10 +107,17 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
   const [broadcastWifi, setBroadcastWifi] = useState(true);
   const [joinCode, setJoinCode] = useState('');
   const [selectedHero, setSelectedHero] = useState<HeroId>('lyn');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('lyn_crit_barrage');
   const [selectedSigil, setSelectedSigil] = useState<AvatarSigil>('gear');
   const [createDiff, setCreateDiff] = useState(1);
   const [copied, setCopied] = useState(false);
   const [scanning, setScanning] = useState(false);
+
+  const handleLocalHeroPick = (heroId: HeroId) => {
+    setSelectedHero(heroId);
+    const list = getPresetsForHero(heroId);
+    if (list[0]) setSelectedPresetId(list[0].id);
+  };
 
   const primaryLanUrl = lanInfo?.urls?.[0] ?? window.location.origin;
   const shareUrl = snapshot
@@ -294,6 +311,7 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                         roomName,
                         broadcasting: broadcastWifi,
                         heroId: selectedHero,
+                        buildPresetId: selectedPresetId,
                         avatarSigil: selectedSigil,
                         difficulty: createDiff,
                       })
@@ -328,6 +346,7 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                             playerName,
                             selectedHero,
                             selectedSigil,
+                            selectedPresetId,
                           );
                         }
                       }}
@@ -391,7 +410,13 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                               if (rm.source === 'udp-lan' && rm.hostUrl) {
                                 window.location.href = `${rm.hostUrl}/?room=${rm.code}`;
                               } else {
-                                onJoinRoom(rm.code, playerName, selectedHero, selectedSigil);
+                                onJoinRoom(
+                                  rm.code,
+                                  playerName,
+                                  selectedHero,
+                                  selectedSigil,
+                                  selectedPresetId,
+                                );
                               }
                             }}
                             className="px-4 py-1.5 bg-[#e0aa40] hover:bg-[#f0be59] disabled:opacity-40 text-[#0d0e14] font-bold text-xs rounded-lg cursor-pointer shrink-0"
@@ -430,7 +455,7 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                       })}
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {HERO_LIST.map((h) => {
                       const active = selectedHero === h.id;
                       const hLoc = HERO_I18N[h.id];
@@ -438,36 +463,76 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                         <button
                           key={h.id}
                           type="button"
-                          onClick={() => setSelectedHero(h.id)}
-                          className={`text-left p-3 rounded-xl border-2 transition-all cursor-pointer flex items-center gap-3 ${
+                          onClick={() => handleLocalHeroPick(h.id)}
+                          className={`text-left p-2.5 rounded-xl border-2 transition-all cursor-pointer flex items-center gap-2.5 ${
                             active
                               ? 'bg-[#20263b] border-[#f5c969]'
                               : 'bg-[#151824] border-white/10 hover:border-white/25'
                           }`}
                         >
-                          <HeroPortraitArt heroId={h.id} size={48} />
+                          <HeroPortraitArt heroId={h.id} size={42} />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1">
-                              <span className="font-display font-bold text-sm text-white truncate">
+                              <span className="font-display font-bold text-xs text-white truncate">
                                 {lang === 'zh' ? h.cnName : h.name}
                               </span>
-                              <span
-                                className="text-[11px] font-bold shrink-0"
-                                style={{ color: h.accentHex }}
-                              >
-                                {QUADRANT_LABEL[lang][h.quadrant]}
-                              </span>
                             </div>
-                            <div className="text-xs text-[#c7beaa] mt-0.5 truncate">
+                            <div
+                              className="text-[11px] font-semibold mt-0.5 truncate"
+                              style={{ color: h.accentHex }}
+                            >
                               {lang === 'zh' ? hLoc.zhTitle : h.title}
                             </div>
-                            <div className="text-[11px] text-[#8f897e] mt-1 font-mono-num">
+                            <div className="text-[10px] text-[#8f897e] mt-0.5 font-mono-num">
                               HP {h.baseHp} · ATK {h.baseAttack}
                             </div>
                           </div>
                         </button>
                       );
                     })}
+                  </div>
+
+                  {/* Starter Skill Build Preset Selector */}
+                  <div className="mt-3">
+                    <div className="text-xs font-bold text-[#e8be63] mb-1.5">
+                      {t.starterBuildLabel}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {getPresetsForHero(selectedHero).map((pr) => {
+                        const active = selectedPresetId === pr.id;
+                        const eq = EQUIPMENT_BY_ID[pr.starterEquipId];
+                        const ch = CHIP_BY_ID[pr.starterChipId];
+                        return (
+                          <button
+                            key={pr.id}
+                            type="button"
+                            onClick={() => setSelectedPresetId(pr.id)}
+                            className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#20263b] border-[#f5c969]'
+                                : 'bg-[#131622] border-white/10 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-bold text-white truncate">
+                                {lang === 'zh' ? pr.cnName : pr.name}
+                              </span>
+                              <span className="text-[10px] font-bold text-[#fde68a] shrink-0">
+                                {lang === 'zh' ? pr.cnPlaystyleTag : pr.playstyleTag}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#b5ae9e] mt-0.5 truncate">
+                              {lang === 'zh' ? pr.cnTagline : pr.tagline}
+                            </div>
+                            {eq && ch && (
+                              <div className="text-[10px] font-mono-num text-[#6ee7b7] mt-1 truncate">
+                                [1] {lang === 'zh' ? eq.cnName.replace(/^★\s*/, '') : eq.name} + {lang === 'zh' ? ch.cnName : ch.name}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -542,7 +607,8 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                           </div>
                         );
                       }
-                      const hero = HERO_LIST.find((h) => h.id === pl.heroId)!;
+                      const hero = HERO_LIST.find((h) => h.id === pl.heroId) ?? HERO_LIST[0];
+                      const preset = pl.buildPresetId ? BUILD_PRESET_BY_ID[pl.buildPresetId] : undefined;
                       const isReady = pl.ready || pl.isHost;
                       return (
                         <div
@@ -562,8 +628,8 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                               </div>
                               <div className="text-xs mt-0.5 truncate" style={{ color: hero.accentHex }}>
                                 {lang === 'zh'
-                                  ? `${hero.cnName} · ${HERO_I18N[hero.id].zhTitle}`
-                                  : `${hero.name} — ${hero.title}`}
+                                  ? `${hero.cnName} · ${preset ? preset.cnName : HERO_I18N[hero.id].zhTitle}`
+                                  : `${hero.name} — ${preset ? preset.name : hero.title}`}
                               </div>
                             </div>
                           </div>
@@ -635,7 +701,7 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {HERO_LIST.map((h) => {
                       const isMine = me?.heroId === h.id;
                       const hLoc = HERO_I18N[h.id];
@@ -644,33 +710,33 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                           key={h.id}
                           type="button"
                           onClick={() => onSelectHero(h.id)}
-                          className={`text-left p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
+                          className={`text-left p-3 rounded-xl border-2 transition-all cursor-pointer ${
                             isMine
                               ? 'bg-[#20263b] border-[#f5c969]'
                               : 'bg-[#161a27] border-white/10 hover:border-white/25'
                           }`}
                         >
-                          <div className="flex items-center gap-3">
-                            <HeroPortraitArt heroId={h.id} size={46} />
+                          <div className="flex items-center gap-2.5">
+                            <HeroPortraitArt heroId={h.id} size={40} />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-1">
-                                <span className="font-display text-sm font-bold text-white truncate">
+                                <span className="font-display text-xs font-bold text-white truncate">
                                   {lang === 'zh' ? h.cnName : h.name}
                                 </span>
                                 <span
-                                  className="text-[11px] font-bold shrink-0"
+                                  className="text-[10px] font-bold shrink-0"
                                   style={{ color: h.accentHex }}
                                 >
                                   {QUADRANT_LABEL[lang][h.quadrant]}
                                 </span>
                               </div>
-                              <p className="text-xs text-[#c7beaa] mt-0.5 truncate">
-                                {lang === 'zh' ? hLoc.zhRole : h.role}
+                              <p className="text-[11px] text-[#c7beaa] mt-0.5 truncate">
+                                {lang === 'zh' ? hLoc.zhTitle : h.title}
                               </p>
                             </div>
                           </div>
 
-                          <div className="mt-2.5 grid grid-cols-2 gap-1 border-t border-white/10 pt-2 text-[11px]">
+                          <div className="mt-2 grid grid-cols-2 gap-1 border-t border-white/10 pt-1.5 text-[10px]">
                             {h.skills.map((sk, idx) => {
                               const liveKey = ['Q', 'E', 'F', 'R'][idx] ?? sk.key;
                               const skName = lang === 'zh' ? hLoc.zhSkills[idx].name : sk.name;
@@ -688,6 +754,51 @@ export const LobbyOverlay: React.FC<LobbyOverlayProps> = ({
                       );
                     })}
                   </div>
+
+                  {/* In-Room Skill Build Preset Selector */}
+                  {me && (
+                    <div className="mt-3">
+                      <div className="text-xs font-bold text-[#e8be63] mb-1.5">
+                        {t.starterBuildLabel}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {getPresetsForHero(me.heroId).map((pr) => {
+                          const active = (me.buildPresetId || getPresetsForHero(me.heroId)[0]?.id) === pr.id;
+                          const eq = EQUIPMENT_BY_ID[pr.starterEquipId];
+                          const ch = CHIP_BY_ID[pr.starterChipId];
+                          return (
+                            <button
+                              key={pr.id}
+                              type="button"
+                              onClick={() => onSelectPreset(pr.id)}
+                              className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#20263b] border-[#f5c969]'
+                                  : 'bg-[#131622] border-white/10 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-bold text-white truncate">
+                                  {lang === 'zh' ? pr.cnName : pr.name}
+                                </span>
+                                <span className="text-[10px] font-bold text-[#fde68a] shrink-0">
+                                  {lang === 'zh' ? pr.cnPlaystyleTag : pr.playstyleTag}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[#b5ae9e] mt-0.5 truncate">
+                                {lang === 'zh' ? pr.cnTagline : pr.tagline}
+                              </div>
+                              {eq && ch && (
+                                <div className="text-[10px] font-mono-num text-[#6ee7b7] mt-1 truncate">
+                                  [1] {lang === 'zh' ? eq.cnName.replace(/^★\s*/, '') : eq.name} + {lang === 'zh' ? ch.cnName : ch.name}
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Footer Ready & Launch */}

@@ -1,4 +1,4 @@
-export type HeroId = 'lyn' | 'viola' | 'crow' | 'balk';
+export type HeroId = 'lyn' | 'viola' | 'crow' | 'balk' | 'ares' | 'seraph';
 
 export type Quadrant = 'kinetic' | 'arcane' | 'reactor' | 'bastion';
 
@@ -104,6 +104,46 @@ export interface HeroDef {
   baseRange: number;
   baseMoveSpeed: number;
   skills: [HeroSkillDef, HeroSkillDef, HeroSkillDef, HeroSkillDef];
+}
+
+export interface HeroBuildPreset {
+  id: string;
+  heroId: HeroId;
+  name: string;
+  cnName: string;
+  playstyleTag: string;
+  cnPlaystyleTag: string;
+  tagline: string;
+  cnTagline: string;
+  starterEquipId: string;
+  starterChipId: string;
+}
+
+export interface BuildPreviewStatDelta {
+  key: string;
+  label: string;
+  cnLabel: string;
+  before: number;
+  after: number;
+  delta: number;
+  suffix?: string;
+  decimals?: number;
+}
+
+export interface BuildPreviewEffectDelta {
+  text: string;
+  cnText: string;
+  tone: 'buff' | 'curse' | 'active' | 'synergy';
+}
+
+export interface BuildPreviewDiff {
+  title: string;
+  cnTitle: string;
+  subtitle?: string;
+  cnSubtitle?: string;
+  statDeltas: BuildPreviewStatDelta[];
+  addedEffects: BuildPreviewEffectDelta[];
+  removedEffects: BuildPreviewEffectDelta[];
 }
 
 export interface SocketedChip {
@@ -233,6 +273,7 @@ export interface ShopOffer {
 export interface PlayerShopState {
   offers: ShopOffer[];
   rerollCost: number;
+  freeRerolls: number;
   bannedIds: string[]; // up to 2 banned equipment IDs
   bansRemaining: number;
   chipBench: SocketedChip[];
@@ -260,13 +301,14 @@ export interface PlayerInputPacket {
   aimX: number;  // world X
   aimZ: number;  // world Z
   attacking: boolean;
-  skill?: 'Q' | 'W' | 'E' | 'R' | 'DASH' | 'ACTIVE';
+  skill?: 'Q' | 'W' | 'E' | 'R' | 'DASH' | 'ACTIVE' | 'ITEM_1' | 'ITEM_2' | 'ITEM_3';
 }
 
 export interface NetPlayerState {
   id: string;
   name: string;
   heroId: HeroId;
+  buildPresetId: string;
   avatarSigil: AvatarSigil;
   ready: boolean;
   isHost: boolean;
@@ -289,6 +331,8 @@ export interface NetPlayerState {
   curseStacks: number; // Clockwork Curse stacks
   cooldowns: [number, number, number, number, number]; // Q, W, E, R, DASH
   maxCooldowns: [number, number, number, number, number];
+  itemCooldowns: number[]; // length 6 matching board slots 0..5
+  itemMaxCooldowns: number[]; // length 6 matching board slots 0..5
   gold: number;
   level: number;
   xp: number;

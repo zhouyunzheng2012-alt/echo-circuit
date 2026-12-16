@@ -191,6 +191,8 @@ export function createHeroModel(
     viola: { cloth: 0x1e2545, metal: 0x94a3b8, accent: 0x6ea8fe, trim: 0xc084fc },
     crow: { cloth: 0x162426, metal: 0x475569, accent: 0x4fd1a5, trim: 0x10b981 },
     balk: { cloth: 0x3b1f1c, metal: 0x8b6c5c, accent: 0xe06c55, trim: 0xd97706 },
+    ares: { cloth: 0x2b1712, metal: 0x57534e, accent: 0xf97316, trim: 0xdc2626 },
+    seraph: { cloth: 0x162b40, metal: 0xdbeafe, accent: 0x38bdf8, trim: 0xf5c969 },
   };
   const pal = palettes[heroId];
 
@@ -235,9 +237,9 @@ export function createHeroModel(
   body.name = 'body';
   root.add(body);
 
-  const isHeavy = heroId === 'balk';
-  const torsoW = isHeavy ? 0.78 : 0.54;
-  const torsoH = isHeavy ? 0.88 : 0.76;
+  const isHeavy = heroId === 'balk' || heroId === 'ares';
+  const torsoW = isHeavy ? 0.76 : heroId === 'seraph' ? 0.64 : 0.54;
+  const torsoH = isHeavy ? 0.88 : 0.78;
 
   // 1. Boots / Lower Greaves
   const bootGeo = new THREE.BoxGeometry(0.22, 0.38, 0.28);
@@ -340,6 +342,44 @@ export function createHeroModel(
     const offhand = makeScythe();
     offhand.position.set(-torsoW * 1.3, 0, 0);
     weapon.add(offhand);
+  } else if (heroId === 'ares') {
+    // Blazing Molten Greatsword + Berserker Horns
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.52, 8), trimMat);
+    grip.rotation.x = Math.PI / 2.4;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.12), trimMat);
+    guard.position.set(0, 0.14, 0.24);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 1.55), armorMat);
+    blade.position.set(0, 0.28, 0.96);
+    blade.rotation.x = -0.18;
+    const magmaEdge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 1.45), accentMat);
+    magmaEdge.position.set(0, 0.28, 0.98);
+    magmaEdge.rotation.x = -0.18;
+    weapon.add(grip, guard, blade, magmaEdge);
+
+    // Twin Berserker Helm Horns
+    const hornGeo = new THREE.ConeGeometry(0.08, 0.42, 6);
+    const hornL = new THREE.Mesh(hornGeo, accentMat);
+    hornL.position.set(-0.22, 1.72, 0.04);
+    hornL.rotation.z = 0.55;
+    const hornR = new THREE.Mesh(hornGeo, accentMat);
+    hornR.position.set(0.22, 1.72, 0.04);
+    hornR.rotation.z = -0.55;
+    body.add(hornL, hornR);
+  } else if (heroId === 'seraph') {
+    // Radiant Frost-Light Halberd + Floating Wing Halo
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 1.85, 8), trimMat);
+    shaft.rotation.x = Math.PI / 2.8;
+    const spearHead = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), accentMat);
+    spearHead.scale.set(0.6, 0.6, 2.2);
+    spearHead.position.set(0, 0.46, 0.85);
+    const crossBlade = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.26), armorMat);
+    crossBlade.position.set(0, 0.38, 0.62);
+    weapon.add(shaft, spearHead, crossBlade);
+
+    // Floating Paladin Halo behind shoulders
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 8, 24), accentMat);
+    halo.position.set(0, 1.52, -0.32);
+    body.add(halo);
   } else {
     // Balk: Forge Hammer + Tower Aegis Shield
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.35, 8), trimMat);

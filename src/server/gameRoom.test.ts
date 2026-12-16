@@ -144,6 +144,8 @@ test('Real-time combo counter grants attack speed buffs on chained hits and rese
     aimZ: -10,
     attacking: false,
   });
+  // Clear any in-flight player bolts so only the enemy orb resolves on this tick
+  room.projectiles = [];
   // Spawn an enemy orb directly on top of player
   room.projectiles.push({
     id: 'test_enemy_hit',
@@ -292,5 +294,70 @@ test('Dense wave pacing, dynamic wave acceleration, formidable Boss HP, and live
   assert.ok(koriokch, 'Koriokch must spawn on Act 3-4');
   assert.ok(koriokch.maxHp >= 28000, `Koriokch HP should be >= 28000, got ${koriokch.maxHp}`);
 });
+
+test('Ares (Warrior), Seraph (Paladin), Active Gear [1] skills, and rebalanced free reroll / 80% sellback economy work', () => {
+  const room = new GameRoom('ECON');
+  const p1 = room.addPlayer('p1', 'AresPlayer', 'ares', 'gear', 'ares_whirlwind')!;
+  const p2 = room.addPlayer('p2', 'SeraphPlayer', 'seraph', 'prism', 'seraph_frost_bulwark')!;
+
+  assert.equal(p1.gold, 650, 'Starting gold should be 650G');
+  assert.equal(p1.board[0]?.defId, 'E01');
+  assert.equal(p1.board[0]?.sockets[0]?.chipId, 'A08');
+  assert.equal(p2.board[0]?.defId, 'E32');
+  assert.equal(p2.board[0]?.sockets[0]?.chipId, 'A60');
+  assert.equal(p1.shop.offers.length, 8, 'Shop must generate 8 offers (4 gear + 4 chips)');
+  assert.equal(p1.shop.freeRerolls, 1, 'Player starts with 1 free reroll');
+
+  // 1st reroll is FREE (gold unchanged, freeRerolls 1 -> 0, rerollCost stays 25)
+  const freeRoll = room.rerollShop('p1');
+  assert.equal(freeRoll.ok, true);
+  assert.equal(p1.gold, 650);
+  assert.equal(p1.shop.freeRerolls, 0);
+  assert.equal(p1.shop.rerollCost, 25);
+
+  // 2nd reroll costs 25G and increments to 35G
+  const paidRoll = room.rerollShop('p1');
+  assert.equal(paidRoll.ok, true);
+  assert.equal(p1.gold, 625);
+  assert.equal(p1.shop.rerollCost, 35);
+
+  // Start combat and trigger Active Gear [1] on both Ares (E01 Overclock Burst) and Seraph (E32 Runed Veil shield)
+  room.toggleReady('p2');
+  room.startRun('p1', true);
+  for (let i = 0; i < 15; i++) room.step(1 / 30);
+
+  const seraphShieldBefore = p2.shield;
+  room.applyInput('p1', {
+    seq: 1,
+    moveX: 0,
+    moveZ: 0,
+    aimX: 5,
+    aimZ: 0,
+    attacking: false,
+    skill: 'ITEM_1',
+  });
+  room.applyInput('p2', {
+    seq: 1,
+    moveX: 0,
+    moveZ: 0,
+    aimX: 5,
+    aimZ: 0,
+    attacking: false,
+    skill: 'ITEM_1',
+  });
+  room.step(1 / 30);
+
+  assert.ok(p1.itemCooldowns[0] > 0, 'Ares ITEM_1 active must enter cooldown');
+  assert.ok(p2.itemCooldowns[0] > 0, 'Seraph ITEM_1 active must enter cooldown');
+  assert.ok(p2.shield > seraphShieldBefore, 'Seraph E32 active must grant a real combat barrier');
+
+  // Fire Ares Q (Whirlwind Cleave) and Seraph Q (Radiant Lance)
+  room.applyInput('p1', { seq: 2, moveX: 0, moveZ: 0, aimX: 5, aimZ: 0, attacking: false, skill: 'Q' });
+  room.applyInput('p2', { seq: 2, moveX: 0, moveZ: 0, aimX: 5, aimZ: 0, attacking: false, skill: 'Q' });
+  room.step(1 / 30);
+  assert.ok(p1.cooldowns[0] > 0, 'Ares Q skill must execute and enter cooldown');
+  assert.ok(p2.cooldowns[0] > 0, 'Seraph Q skill must execute and enter cooldown');
+});
+
 
 
