@@ -1,0 +1,6 @@
+{
+  "name": "Aether Circuit",
+  "description": "4-player LAN co-op roguelite ARPG with real-time WebSocket synchronization, open-source procedural 3D models and arenas, 40 combinable items, and an 80-chip 2x3 circuit-board build engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
